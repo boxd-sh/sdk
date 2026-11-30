@@ -434,6 +434,48 @@ export function agentFinishReasonToJSON(object: AgentFinishReason): string {
   }
 }
 
+export enum BillingActivityGranularity {
+  /** BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED - defaults to DAY */
+  BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED = 0,
+  /** BILLING_ACTIVITY_GRANULARITY_DAY - one usage_charge entry per UTC day */
+  BILLING_ACTIVITY_GRANULARITY_DAY = 1,
+  /** BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES - individual 15-minute usage_charge entries */
+  BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES = 2,
+  UNRECOGNIZED = -1,
+}
+
+export function billingActivityGranularityFromJSON(object: any): BillingActivityGranularity {
+  switch (object) {
+    case 0:
+    case "BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED":
+      return BillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED;
+    case 1:
+    case "BILLING_ACTIVITY_GRANULARITY_DAY":
+      return BillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_DAY;
+    case 2:
+    case "BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES":
+      return BillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return BillingActivityGranularity.UNRECOGNIZED;
+  }
+}
+
+export function billingActivityGranularityToJSON(object: BillingActivityGranularity): string {
+  switch (object) {
+    case BillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED:
+      return "BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED";
+    case BillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_DAY:
+      return "BILLING_ACTIVITY_GRANULARITY_DAY";
+    case BillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES:
+      return "BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES";
+    case BillingActivityGranularity.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
 /**
  * VM configuration — all fields use 0/empty as "use default".
  *
@@ -3905,8 +3947,10 @@ export interface ListBillingActivityRequest {
   /** as GetOrgUsageRequest.org */
   org: string;
   /**
-   * Optional window on created_at, unix seconds [since, until); both 0 = the
-   * whole history.
+   * Optional window, unix seconds [since, until); both 0 = the whole history.
+   * In daily granularity, any UTC day overlapping [since, until) is included
+   * so mid-day windows never hide usage; non-usage entries use [since, until)
+   * as given. In 15m granularity, [since, until) bounds each bucket's start.
    */
   since: number;
   until: number;
@@ -3914,20 +3958,36 @@ export interface ListBillingActivityRequest {
   pageToken: string;
   /** Entries per page; 0 = 500, at most 1000. */
   pageSize: number;
+  /** Usage charge granularity; unspecified defaults to daily (one entry per UTC day). */
+  granularity: BillingActivityGranularity;
 }
 
 export interface BillingActivityEntry {
   entryId: string;
   /**
-   * 'usage_charge' (one org-wide charge per 15 minutes) | 'topup' |
-   * 'grant' | 'signup' | 'promo' | 'adjustment' | 'operator_credit'. New
-   * kinds may appear; show an unknown one as-is.
+   * 'usage_charge' | 'topup' | 'grant' | 'signup' | 'promo' | 'adjustment' |
+   * 'operator_credit'. New kinds may appear; show an unknown one as-is.
+   *
+   * In daily granularity, a 'usage_charge' entry summarizes one UTC day
+   * (entry_id 'usage-day:<org>:<YYYY-MM-DD>', created_at = that day's UTC
+   * midnight). Today's daily entry is NOT final until the UTC day finishes:
+   * the same entry_id returns with a larger amount_micro and charges count on
+   * each read until charged_through passes the end of that UTC day. Clients
+   * that poll must replace entries by entry_id rather than adding amounts.
+   *
+   * In 15m granularity, each 'usage_charge' entry is one 15-minute bucket
+   * (entry_id 'usage:<org>:<bucket>', created_at = the bucket's start).
    */
   kind: string;
   /** signed: credits positive, charges negative */
   amountMicro: number;
-  /** unix seconds */
+  /** unix seconds (UTC midnight for daily usage; bucket start for 15m usage) */
   createdAt: number;
+  /**
+   * Number of 15-minute charges summed in this entry (0 for non-usage entries,
+   * 1 for a 15-minute usage entry, >= 1 for a daily usage entry).
+   */
+  charges: number;
 }
 
 export interface ListBillingActivityResponse {
@@ -3943,6 +4003,12 @@ export interface ListBillingActivityResponse {
    * render no balance (as GetOrgBillingResponse.comped).
    */
   comped: boolean;
+  /**
+   * End of the last charged 15-minute bucket, unix seconds (0 if not metered
+   * yet). In daily granularity, a day whose end is past charged_through may
+   * still grow; in 15m granularity, very recent buckets may lag briefly.
+   */
+  chargedThrough: number;
 }
 
 export interface UnshareVmRequest {
@@ -33747,7 +33813,7 @@ export const GetVmUsageResponse: MessageFns<GetVmUsageResponse> = {
 };
 
 function createBaseListBillingActivityRequest(): ListBillingActivityRequest {
-  return { org: "", since: 0, until: 0, pageToken: "", pageSize: 0 };
+  return { org: "", since: 0, until: 0, pageToken: "", pageSize: 0, granularity: 0 };
 }
 
 export const ListBillingActivityRequest: MessageFns<ListBillingActivityRequest> = {
@@ -33766,6 +33832,9 @@ export const ListBillingActivityRequest: MessageFns<ListBillingActivityRequest> 
     }
     if (message.pageSize !== 0) {
       writer.uint32(40).uint32(message.pageSize);
+    }
+    if (message.granularity !== 0) {
+      writer.uint32(48).int32(message.granularity);
     }
     return writer;
   },
@@ -33817,6 +33886,14 @@ export const ListBillingActivityRequest: MessageFns<ListBillingActivityRequest> 
           message.pageSize = reader.uint32();
           continue;
         }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.granularity = reader.int32() as any;
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -33841,6 +33918,7 @@ export const ListBillingActivityRequest: MessageFns<ListBillingActivityRequest> 
         : isSet(object.page_size)
         ? globalThis.Number(object.page_size)
         : 0,
+      granularity: isSet(object.granularity) ? billingActivityGranularityFromJSON(object.granularity) : 0,
     };
   },
 
@@ -33861,6 +33939,9 @@ export const ListBillingActivityRequest: MessageFns<ListBillingActivityRequest> 
     if (message.pageSize !== 0) {
       obj.pageSize = Math.round(message.pageSize);
     }
+    if (message.granularity !== 0) {
+      obj.granularity = billingActivityGranularityToJSON(message.granularity);
+    }
     return obj;
   },
 
@@ -33874,12 +33955,13 @@ export const ListBillingActivityRequest: MessageFns<ListBillingActivityRequest> 
     message.until = object.until ?? 0;
     message.pageToken = object.pageToken ?? "";
     message.pageSize = object.pageSize ?? 0;
+    message.granularity = object.granularity ?? 0;
     return message;
   },
 };
 
 function createBaseBillingActivityEntry(): BillingActivityEntry {
-  return { entryId: "", kind: "", amountMicro: 0, createdAt: 0 };
+  return { entryId: "", kind: "", amountMicro: 0, createdAt: 0, charges: 0 };
 }
 
 export const BillingActivityEntry: MessageFns<BillingActivityEntry> = {
@@ -33895,6 +33977,9 @@ export const BillingActivityEntry: MessageFns<BillingActivityEntry> = {
     }
     if (message.createdAt !== 0) {
       writer.uint32(32).int64(message.createdAt);
+    }
+    if (message.charges !== 0) {
+      writer.uint32(40).uint32(message.charges);
     }
     return writer;
   },
@@ -33938,6 +34023,14 @@ export const BillingActivityEntry: MessageFns<BillingActivityEntry> = {
           message.createdAt = longToNumber(reader.int64());
           continue;
         }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.charges = reader.uint32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -33965,6 +34058,7 @@ export const BillingActivityEntry: MessageFns<BillingActivityEntry> = {
         : isSet(object.created_at)
         ? globalThis.Number(object.created_at)
         : 0,
+      charges: isSet(object.charges) ? globalThis.Number(object.charges) : 0,
     };
   },
 
@@ -33982,6 +34076,9 @@ export const BillingActivityEntry: MessageFns<BillingActivityEntry> = {
     if (message.createdAt !== 0) {
       obj.createdAt = Math.round(message.createdAt);
     }
+    if (message.charges !== 0) {
+      obj.charges = Math.round(message.charges);
+    }
     return obj;
   },
 
@@ -33994,12 +34091,13 @@ export const BillingActivityEntry: MessageFns<BillingActivityEntry> = {
     message.kind = object.kind ?? "";
     message.amountMicro = object.amountMicro ?? 0;
     message.createdAt = object.createdAt ?? 0;
+    message.charges = object.charges ?? 0;
     return message;
   },
 };
 
 function createBaseListBillingActivityResponse(): ListBillingActivityResponse {
-  return { currency: "", balanceMicro: 0, entries: [], nextPageToken: "", comped: false };
+  return { currency: "", balanceMicro: 0, entries: [], nextPageToken: "", comped: false, chargedThrough: 0 };
 }
 
 export const ListBillingActivityResponse: MessageFns<ListBillingActivityResponse> = {
@@ -34018,6 +34116,9 @@ export const ListBillingActivityResponse: MessageFns<ListBillingActivityResponse
     }
     if (message.comped !== false) {
       writer.uint32(40).bool(message.comped);
+    }
+    if (message.chargedThrough !== 0) {
+      writer.uint32(48).int64(message.chargedThrough);
     }
     return writer;
   },
@@ -34069,6 +34170,14 @@ export const ListBillingActivityResponse: MessageFns<ListBillingActivityResponse
           message.comped = reader.bool();
           continue;
         }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.chargedThrough = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -34095,6 +34204,11 @@ export const ListBillingActivityResponse: MessageFns<ListBillingActivityResponse
         ? globalThis.String(object.next_page_token)
         : "",
       comped: isSet(object.comped) ? globalThis.Boolean(object.comped) : false,
+      chargedThrough: isSet(object.chargedThrough)
+        ? globalThis.Number(object.chargedThrough)
+        : isSet(object.charged_through)
+        ? globalThis.Number(object.charged_through)
+        : 0,
     };
   },
 
@@ -34115,6 +34229,9 @@ export const ListBillingActivityResponse: MessageFns<ListBillingActivityResponse
     if (message.comped !== false) {
       obj.comped = message.comped;
     }
+    if (message.chargedThrough !== 0) {
+      obj.chargedThrough = Math.round(message.chargedThrough);
+    }
     return obj;
   },
 
@@ -34128,6 +34245,7 @@ export const ListBillingActivityResponse: MessageFns<ListBillingActivityResponse
     message.entries = object.entries?.map((e) => BillingActivityEntry.fromPartial(e)) || [];
     message.nextPageToken = object.nextPageToken ?? "";
     message.comped = object.comped ?? false;
+    message.chargedThrough = object.chargedThrough ?? 0;
     return message;
   },
 };

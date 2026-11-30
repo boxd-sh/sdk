@@ -2217,18 +2217,32 @@ export interface OrgUsage {
   machines: MachineUsage[];
 }
 
+/** Granularity for billing activity usage entries: `"day"` (default) or `"15m"`. */
+export type BillingActivityGranularity = "day" | "15m";
+
 /** One entry of the org's billing activity: what was actually charged or added. */
 export interface BillingActivityEntry {
   id: string;
   /**
-   * `"usage_charge"` (one org-wide charge per 15 minutes), `"topup"`,
-   * `"grant"`, `"signup"`, `"promo"`, `"adjustment"`, `"operator_credit"`.
-   * New kinds may appear.
+   * `"usage_charge"`, `"topup"`, `"grant"`, `"signup"`, `"promo"`,
+   * `"adjustment"`, `"operator_credit"`. New kinds may appear.
+   *
+   * In daily granularity (default), a `"usage_charge"` entry summarizes one UTC
+   * day (`id = "usage-day:<org>:<YYYY-MM-DD>"`, `createdAt` = that day's UTC
+   * midnight) and is NOT final until the UTC day finishes: polling returns the
+   * same `id` with a larger `amountMicro` and `charges` count until
+   * `chargedThrough` passes the end of that UTC day. Replace entries by `id`
+   * rather than adding amounts.
    */
   kind: string;
   /** Signed micro-units of the currency: credits positive, charges negative. */
   amountMicro: number;
   createdAt: Date;
+  /**
+   * Number of 15-minute charges summed in this entry (0 for non-usage entries,
+   * 1 for a 15-minute usage entry, >= 1 for a daily usage entry).
+   */
+  charges: number;
 }
 
 /** {@link Orgs.billingActivityPage}: one page of billing activity, newest first. */
@@ -2245,6 +2259,8 @@ export interface BillingActivityPage {
   entries: BillingActivityEntry[];
   /** Pass as `pageToken` for the next (older) page. `null` = this was the last. */
   nextPageToken: string | null;
+  /** End of the last charged 15-minute bucket (`null` if not metered yet). */
+  chargedThrough: Date | null;
 }
 
 function toUsageRates(r: UsageRatesPb | undefined): UsageRates {
@@ -2315,6 +2331,7 @@ function toBillingActivityEntry(e: WireBillingActivityEntry): BillingActivityEnt
     kind: e.kind,
     amountMicro: e.amountMicro,
     createdAt: secondsToDate(e.createdAt),
+    charges: e.charges ?? 0,
   };
 }
 
@@ -2325,6 +2342,7 @@ export function toBillingActivityPage(r: ListBillingActivityResponse): BillingAc
     comped: r.comped ?? false,
     entries: (r.entries ?? []).map(toBillingActivityEntry),
     nextPageToken: emptyToNull(r.nextPageToken),
+    chargedThrough: r.chargedThrough ? secondsToDate(r.chargedThrough) : null,
   };
 }
 

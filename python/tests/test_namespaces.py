@@ -2739,17 +2739,31 @@ def test_orgs_billing_activity_page_says_comped():
 
     comped = _billing_activity_page(["a"])
     comped.comped = True
+    comped.charged_through = 1_796_001_300
+    comped.entries[0].charges = 12
     transport = FakeTransport([comped, _billing_activity_page(["b"])])
-    assert Orgs(transport).billing_activity_page().comped is True
-    # A server that predates the field: not comped.
-    assert Orgs(transport).billing_activity_page().comped is False
+    page = Orgs(transport).billing_activity_page(granularity="15m")
+    assert page.comped is True
+    assert page.charged_through == datetime.fromtimestamp(1_796_001_300, tz=timezone.utc)
+    assert page.entries[0].charges == 12
+    assert transport.calls[0][1].granularity == api_pb2.BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES
+    # A server that predates the fields: defaults cleanly.
+    older = Orgs(transport).billing_activity_page(granularity="day")
+    assert older.comped is False
+    assert older.charged_through is None
+    assert older.entries[0].charges == 0
+    assert transport.calls[1][1].granularity == api_pb2.BILLING_ACTIVITY_GRANULARITY_DAY
 
 
 async def test_async_orgs_billing_activity_walks_every_page():
     from boxd.resources.orgs import AsyncOrgs
 
     transport = FakeAsyncTransport([_billing_activity_page(["a"], "tok"), _billing_activity_page(["b"])])
-    assert [e.id async for e in AsyncOrgs(transport).billing_activity()] == ["a", "b"]
+    assert [e.id async for e in AsyncOrgs(transport).billing_activity(granularity="15m")] == ["a", "b"]
+    assert all(
+        r.granularity == api_pb2.BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES
+        for _, r in transport.calls
+    )
 
 
 def test_orgs_get_and_request_machine_limit():

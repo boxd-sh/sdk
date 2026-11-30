@@ -1695,16 +1695,31 @@ class OrgUsage(BaseModel):
     """Most expensive first, including machines deleted since."""
 
 
+BillingActivityGranularity = Literal["day", "15m"]
+""""day" (default): one ``usage_charge`` entry per UTC day.
+"15m": individual 15-minute ``usage_charge`` entries."""
+
+
 class BillingActivityEntry(BaseModel):
     """One entry of the org's billing activity: what was actually charged or added."""
 
     id: str
     kind: str
-    """"usage_charge" (one org-wide charge per 15 minutes), "topup", "grant",
-    "signup", "promo", "adjustment", "operator_credit". New kinds may appear."""
+    """"usage_charge", "topup", "grant", "signup", "promo", "adjustment",
+    "operator_credit". New kinds may appear.
+
+    In daily granularity (default), a ``usage_charge`` entry summarizes one UTC
+    day (``id = "usage-day:<org>:<YYYY-MM-DD>"``, ``created_at`` = that day's
+    UTC midnight) and is NOT final until the UTC day finishes: polling returns
+    the same ``id`` with a larger ``amount_micro`` and ``charges`` count until
+    ``charged_through`` passes the end of that UTC day. Replace entries by
+    ``id`` rather than adding amounts."""
     amount_micro: int
     """Signed micro-units of the currency: credits positive, charges negative."""
     created_at: datetime
+    charges: int = 0
+    """Number of 15-minute charges summed in this entry (0 for non-usage entries,
+    1 for a 15-minute usage entry, >= 1 for a daily usage entry)."""
 
 
 class BillingActivityPage(BaseModel):
@@ -1720,6 +1735,8 @@ class BillingActivityPage(BaseModel):
     entries: list[BillingActivityEntry]
     next_page_token: str | None
     """Pass as ``page_token`` for the next (older) page. None = this was the last."""
+    charged_through: datetime | None = None
+    """End of the last charged 15-minute bucket (None if not metered yet)."""
 
 
 class Account(BaseModel):

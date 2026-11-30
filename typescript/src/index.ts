@@ -223,6 +223,7 @@ export type {
   FsEntry,
   FsEntryType,
   BillingActivityEntry,
+  BillingActivityGranularity,
   BillingActivityPage,
   MachineAccess,
   MachineConfig,

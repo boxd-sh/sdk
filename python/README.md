@@ -1665,12 +1665,20 @@ that runs to now.
 
 Money is in micro-units (1e-6) of the org's currency. Usage is metered in
 15-minute buckets and priced at the org's current rates, so it is an estimate
-that tracks billing activity closely; billing activity is what was charged (one
-`usage_charge` per 15 minutes for the whole org, plus top-ups and grants).
+that tracks billing activity closely; billing activity is what was charged
+(daily `usage_charge` summaries in UTC by default, plus top-ups and grants;
+pass `granularity="15m"` for individual 15-minute charges).
+
+Daily `usage_charge` entries for the current UTC day are **not final** until
+the UTC day finishes: the same `id` (`usage-day:<org>:<YYYY-MM-DD>`) comes back
+on each read with a larger `amount_micro` and `charges` count until
+`charged_through` passes the end of that UTC day. If you poll billing activity,
+replace entries by `id` rather than adding amounts together.
+
 Machines deleted since still show up, with status `"deleted"`. A window spans
 at most 366 days. `orgs.billing_activity_page()` returns one page with its
-`next_page_token` when you want to page by hand. The async client has the
-same methods (`async for e in boxd.orgs.billing_activity(): ...`).
+`next_page_token` and `charged_through` when you want to page by hand. The
+async client has the same methods (`async for e in boxd.orgs.billing_activity(): ...`).
 
 ## Errors
 

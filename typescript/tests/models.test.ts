@@ -922,9 +922,37 @@ describe("invites", () => {
 });
 
 describe("billing activity", () => {
-  it("says when the org is comped, and not from an older server", () => {
-    const page = { currency: "eur", balanceMicro: -1_250_000, entries: [], nextPageToken: "" };
-    expect(toBillingActivityPage({ ...page, comped: true }).comped).toBe(true);
-    expect(toBillingActivityPage({ ...page, comped: false }).comped).toBe(false);
+  it("says when the org is comped, maps charges and chargedThrough, and defaults cleanly from older servers", () => {
+    const page = {
+      currency: "eur",
+      balanceMicro: -1_250_000,
+      entries: [
+        {
+          entryId: "usage-day:org-1:2026-11-30",
+          kind: "usage_charge",
+          amountMicro: -500_000,
+          createdAt: 1_795_996_800,
+          charges: 24,
+        },
+      ],
+      nextPageToken: "",
+      chargedThrough: 1_796_001_300,
+    };
+    const mapped = toBillingActivityPage({ ...page, comped: true });
+    expect(mapped.comped).toBe(true);
+    expect(mapped.chargedThrough?.getTime()).toBe(1_796_001_300 * 1000);
+    expect(mapped.entries[0].charges).toBe(24);
+
+    const older = toBillingActivityPage({
+      currency: "eur",
+      balanceMicro: 0,
+      entries: [{ entryId: "usage:org-1:1", kind: "usage_charge", amountMicro: -10, createdAt: 1, charges: 0 }],
+      nextPageToken: "",
+      comped: false,
+      chargedThrough: 0,
+    });
+    expect(older.comped).toBe(false);
+    expect(older.chargedThrough).toBeNull();
+    expect(older.entries[0].charges).toBe(0);
   });
 });

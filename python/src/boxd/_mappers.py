@@ -1252,8 +1252,10 @@ def billing_activity_page(msg) -> BillingActivityPage:
                 kind=e.kind,
                 amount_micro=e.amount_micro,
                 created_at=_epoch_always(e.created_at),
+                charges=e.charges,
             )
             for e in msg.entries
         ],
         next_page_token=msg.next_page_token or None,
+        charged_through=_epoch_always(msg.charged_through) if msg.charged_through else None,
     )

@@ -3232,25 +3232,47 @@ message GetVmUsageResponse {
   VmUsage usage       = 5;
 }
 
+enum BillingActivityGranularity {
+  BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED     = 0;  // defaults to DAY
+  BILLING_ACTIVITY_GRANULARITY_DAY             = 1;  // one usage_charge entry per UTC day
+  BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES = 2;  // individual 15-minute usage_charge entries
+}
+
 message ListBillingActivityRequest {
   string org        = 1;  // as GetOrgUsageRequest.org
-  // Optional window on created_at, unix seconds [since, until); both 0 = the
-  // whole history.
+  // Optional window, unix seconds [since, until); both 0 = the whole history.
+  // In daily granularity, any UTC day overlapping [since, until) is included
+  // so mid-day windows never hide usage; non-usage entries use [since, until)
+  // as given. In 15m granularity, [since, until) bounds each bucket's start.
   int64  since      = 2;
   int64  until      = 3;
   // The previous response's next_page_token, unchanged; "" = the newest page.
   string page_token = 4;
   // Entries per page; 0 = 500, at most 1000.
   uint32 page_size  = 5;
+  // Usage charge granularity; unspecified defaults to daily (one entry per UTC day).
+  BillingActivityGranularity granularity = 6;
 }
 message BillingActivityEntry {
   string entry_id     = 1;
-  // 'usage_charge' (one org-wide charge per 15 minutes) | 'topup' |
-  // 'grant' | 'signup' | 'promo' | 'adjustment' | 'operator_credit'. New
-  // kinds may appear; show an unknown one as-is.
+  // 'usage_charge' | 'topup' | 'grant' | 'signup' | 'promo' | 'adjustment' |
+  // 'operator_credit'. New kinds may appear; show an unknown one as-is.
+  //
+  // In daily granularity, a 'usage_charge' entry summarizes one UTC day
+  // (entry_id 'usage-day:<org>:<YYYY-MM-DD>', created_at = that day's UTC
+  // midnight). Today's daily entry is NOT final until the UTC day finishes:
+  // the same entry_id returns with a larger amount_micro and charges count on
+  // each read until charged_through passes the end of that UTC day. Clients
+  // that poll must replace entries by entry_id rather than adding amounts.
+  //
+  // In 15m granularity, each 'usage_charge' entry is one 15-minute bucket
+  // (entry_id 'usage:<org>:<bucket>', created_at = the bucket's start).
   string kind         = 2;
   int64  amount_micro = 3;  // signed: credits positive, charges negative
-  int64  created_at   = 4;  // unix seconds
+  int64  created_at   = 4;  // unix seconds (UTC midnight for daily usage; bucket start for 15m usage)
+  // Number of 15-minute charges summed in this entry (0 for non-usage entries,
+  // 1 for a 15-minute usage entry, >= 1 for a daily usage entry).
+  uint32 charges      = 5;
 }
 message ListBillingActivityResponse {
   string currency      = 1;
@@ -3261,6 +3283,10 @@ message ListBillingActivityResponse {
   // The org is on a custom plan managed by boxd and is never charged, so
   // render no balance (as GetOrgBillingResponse.comped).
   bool comped = 5;
+  // End of the last charged 15-minute bucket, unix seconds (0 if not metered
+  // yet). In daily granularity, a day whose end is past charged_through may
+  // still grow; in 15m granularity, very recent buckets may lag briefly.
+  int64 charged_through = 6;
 }
 
 message UnshareVmRequest {

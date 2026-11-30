@@ -12,6 +12,7 @@ from ..models import (
     BotProtectionMode,
     CreatedOrg,
     BillingActivityEntry,
+    BillingActivityGranularity,
     BillingActivityPage,
     Org,
     OrgBotProtectionDefault,
@@ -44,6 +45,16 @@ def _bot_protection_default_mode(mode: BotProtectionMode) -> BotProtectionMode:
             "To drop the default, call clear_bot_protection_default"
         )
     return mode
+
+
+def _activity_granularity(granularity: BillingActivityGranularity | None) -> int:
+    if granularity is None:
+        return api_pb2.BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED
+    if granularity == "day":
+        return api_pb2.BILLING_ACTIVITY_GRANULARITY_DAY
+    if granularity == "15m":
+        return api_pb2.BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES
+    raise ValueError(f"granularity must be 'day' or '15m', got {granularity!r}")
 
 
 class Orgs(Namespace):
@@ -573,14 +584,19 @@ class Orgs(Namespace):
         until: datetime | int | None = None,
         page_token: str = "",
         page_size: int = 0,
+        granularity: BillingActivityGranularity | None = None,
     ) -> BillingActivityPage:
         """One page of the org's billing activity, newest first.
 
-        Top-ups, grants and usage charges (one org-wide charge per 15
-        minutes): what was actually charged. Omit `since` and `until` for the
-        whole history. Pass the returned `next_page_token` as `page_token`
-        for the next page, or iterate every entry with `billing_activity()`.
-        `page_size` defaults to 500, at most 1000.
+        Top-ups, grants and usage charges: what was actually charged.
+        ``granularity`` defaults to ``"day"`` (one ``usage_charge`` entry per
+        UTC day); pass ``"15m"`` for individual 15-minute charges. Daily entries
+        for the current UTC day grow until ``charged_through`` passes the end
+        of that day — replace entries by ``id`` when polling rather than adding
+        amounts. Omit `since` and `until` for the whole history. Pass the
+        returned `next_page_token` as `page_token` for the next page, or
+        iterate every entry with `billing_activity()`. `page_size` defaults to
+        500, at most 1000.
 
         Org owners and admins only. Works with an API key issued for the org.
         """
@@ -593,6 +609,7 @@ class Orgs(Namespace):
                     until=req.unix_seconds(until),
                     page_token=page_token,
                     page_size=page_size,
+                    granularity=_activity_granularity(granularity),
                 ),
             )
         )
@@ -604,6 +621,7 @@ class Orgs(Namespace):
         since: datetime | int | None = None,
         until: datetime | int | None = None,
         page_size: int = 0,
+        granularity: BillingActivityGranularity | None = None,
     ) -> Iterator[BillingActivityEntry]:
         """Every billing activity entry in the window, newest first, fetching pages as
         you go::
@@ -614,7 +632,12 @@ class Orgs(Namespace):
         token = ""
         while True:
             page = self.billing_activity_page(
-                org=org, since=since, until=until, page_token=token, page_size=page_size
+                org=org,
+                since=since,
+                until=until,
+                page_token=token,
+                page_size=page_size,
+                granularity=granularity,
             )
             yield from page.entries
             if not page.next_page_token:
@@ -1071,14 +1094,19 @@ class AsyncOrgs(Namespace):
         until: datetime | int | None = None,
         page_token: str = "",
         page_size: int = 0,
+        granularity: BillingActivityGranularity | None = None,
     ) -> BillingActivityPage:
         """One page of the org's billing activity, newest first.
 
-        Top-ups, grants and usage charges (one org-wide charge per 15
-        minutes): what was actually charged. Omit `since` and `until` for the
-        whole history. Pass the returned `next_page_token` as `page_token`
-        for the next page, or iterate every entry with `billing_activity()`.
-        `page_size` defaults to 500, at most 1000.
+        Top-ups, grants and usage charges: what was actually charged.
+        ``granularity`` defaults to ``"day"`` (one ``usage_charge`` entry per
+        UTC day); pass ``"15m"`` for individual 15-minute charges. Daily entries
+        for the current UTC day grow until ``charged_through`` passes the end
+        of that day — replace entries by ``id`` when polling rather than adding
+        amounts. Omit `since` and `until` for the whole history. Pass the
+        returned `next_page_token` as `page_token` for the next page, or
+        iterate every entry with `billing_activity()`. `page_size` defaults to
+        500, at most 1000.
 
         Org owners and admins only. Works with an API key issued for the org.
         """
@@ -1091,6 +1119,7 @@ class AsyncOrgs(Namespace):
                     until=req.unix_seconds(until),
                     page_token=page_token,
                     page_size=page_size,
+                    granularity=_activity_granularity(granularity),
                 ),
             )
         )
@@ -1102,13 +1131,19 @@ class AsyncOrgs(Namespace):
         since: datetime | int | None = None,
         until: datetime | int | None = None,
         page_size: int = 0,
+        granularity: BillingActivityGranularity | None = None,
     ) -> AsyncIterator[BillingActivityEntry]:
         """Every billing activity entry in the window, newest first, fetching pages as
         you go (``async for e in boxd.orgs.billing_activity(): ...``)."""
         token = ""
         while True:
             page = await self.billing_activity_page(
-                org=org, since=since, until=until, page_token=token, page_size=page_size
+                org=org,
+                since=since,
+                until=until,
+                page_token=token,
+                page_size=page_size,
+                granularity=granularity,
             )
             for e in page.entries:
                 yield e

@@ -1,5 +1,8 @@
 import type { Transport } from "./_rpc.js";
-import { BoxdApiDefinition } from "./_generated/definitions.js";
+import {
+  BillingActivityGranularity as WireBillingActivityGranularity,
+  BoxdApiDefinition,
+} from "./_generated/definitions.js";
 import { BoxdError } from "./errors.js";
 import { parseSize, toUnixSeconds, type TimeBound } from "./utils.js";
 import {
@@ -23,6 +26,7 @@ import {
   toOrgUsage,
   toRegion,
   type BillingActivityEntry,
+  type BillingActivityGranularity,
   type BillingActivityPage,
   type BotProtectionMode,
   type CreatedOrg,
@@ -148,12 +152,21 @@ export interface OrgUsageParams {
 export interface OrgBillingActivityParams {
   /** Org name or id. Omit for your default org (with an API key: the key's org). */
   org?: string;
-  /** Only entries created at or after this. Omit both bounds for the whole history. */
+  /** Window start (inclusive). Omit both bounds for the whole history. */
   since?: TimeBound;
-  /** Only entries created before this. */
+  /** Window end (exclusive). */
   until?: TimeBound;
   /** Entries per page: default 500, at most 1000. */
   pageSize?: number;
+  /** Usage charge granularity: `"day"` (default, one per UTC day) or `"15m"`. */
+  granularity?: BillingActivityGranularity;
+}
+
+function wireGranularity(g: BillingActivityGranularity | undefined): WireBillingActivityGranularity {
+  if (g === undefined) return WireBillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_UNSPECIFIED;
+  if (g === "day") return WireBillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_DAY;
+  if (g === "15m") return WireBillingActivityGranularity.BILLING_ACTIVITY_GRANULARITY_FIFTEEN_MINUTES;
+  throw new BoxdError(`granularity must be "day" or "15m", got ${JSON.stringify(g)}`);
 }
 
 /**
@@ -697,9 +710,12 @@ export class Orgs {
 
   /**
    * One page of the org's billing activity, newest first: top-ups, grants and
-   * usage charges (one org-wide charge per 15 minutes). This is what was
-   * actually charged. Pass the returned `nextPageToken` as `pageToken` for
-   * the next page, or iterate every entry with {@link Orgs.billingActivity}.
+   * usage charges. `granularity` defaults to `"day"` (one `usage_charge` entry
+   * per UTC day); pass `"15m"` for individual 15-minute charges. Daily entries
+   * for the current UTC day grow until `chargedThrough` passes the end of that
+   * day — replace entries by `id` when polling rather than adding amounts.
+   * Pass the returned `nextPageToken` as `pageToken` for the next page, or
+   * iterate every entry with {@link Orgs.billingActivity}.
    *
    * Org owners and admins only. Works with an API key issued for the org.
    */
@@ -710,6 +726,7 @@ export class Orgs {
       until: toUnixSeconds(params.until),
       pageToken: params.pageToken ?? "",
       pageSize: params.pageSize ?? 0,
+      granularity: wireGranularity(params.granularity),
     });
     return toBillingActivityPage(resp);
   }
