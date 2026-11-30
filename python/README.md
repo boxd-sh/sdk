@@ -1682,7 +1682,7 @@ from boxd import (
     RegionNotEnabledError,   # a PermissionDeniedError: the org can't use that region yet
     NotFoundError,           # .elsewhere / .close: the name in other regions
     ConflictError,           # already exists, fights the current state, or it changed meanwhile
-    RateLimitError,          # rate limit or quota
+    RateLimitError,          # rate limit or quota, or a fork whose source's host is at capacity
     APIStatusError,          # any other error from the server
     APIConnectionError,      # could not reach the server
 )
@@ -1692,6 +1692,11 @@ try:
 except NotFoundError:
     ...
 ```
+
+A fork runs on the same host as the machine it copies, so when that host is at
+capacity the fork is refused with a `RateLimitError`. Try again in a few
+minutes, or save a snapshot of the source and create machines from it: those
+can run on any host.
 
 Every error carries `.message`, `.code` (the canonical status name, e.g.
 `"not_found"`) and `.grpc_code`, the numeric

@@ -138,7 +138,11 @@ class ConflictError(BoxdError):
 
 
 class RateLimitError(BoxdError):
-    """`resource_exhausted` — rate limit or quota."""
+    """`resource_exhausted` — rate limit or quota. Also raised when a fork is
+    refused because the host its source machine runs on is at capacity: a
+    fork runs on that same host. Try again in a few minutes, or save a
+    snapshot of the source and create machines from it, which can run on
+    any host."""
 
 
 class APIStatusError(BoxdError):

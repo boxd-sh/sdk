@@ -180,7 +180,11 @@ export class ConflictError extends BoxdError {
 }
 
 /** `resource_exhausted` — quota or rate limit (also HTTP 429 from the
- *  API-key exchange or the in-machine metadata adapter). */
+ *  API-key exchange or the in-machine metadata adapter). Also thrown when a
+ *  fork is refused because the host its source machine runs on is at
+ *  capacity: a fork runs on that same host. Try again in a few minutes, or
+ *  save a snapshot of the source and create machines from it, which can run
+ *  on any host. */
 export class RateLimitError extends BoxdError {
   constructor(message: string, grpcCode?: number, opts?: BoxdErrorOptions) {
     super(message, grpcCode, opts);

@@ -1742,7 +1742,7 @@ Everything thrown extends `BoxdError`:
 | `ConflictError` | already exists, the resource is in the wrong state, or it changed while the call ran |
 | `AgentOutdatedError` | a `ConflictError`: the machine is too old for `machines.fs`; reboot it |
 | `FilesystemError` | a `machines.fs` call failed inside the machine; `code` is the errno name (`ENOENT`, `EISDIR`, ...). Subclasses: `MachineFileNotFoundError`, `MachinePermissionError`, `MachineFileExistsError`, `MachineIsADirectoryError`, `MachineNotADirectoryError` |
-| `RateLimitError` | quota or rate limit reached |
+| `RateLimitError` | quota or rate limit reached; also a fork whose source's host is at capacity (a fork runs on the same host as the machine it copies): try again in a few minutes, or save a snapshot of the source and create machines from it, which can run on any host |
 | `APIStatusError` | any other error returned by the server, or an unusable answer from the API-key exchange or the in-machine metadata adapter |
 | `APIConnectionError` | the request never reached the server, or the API-key exchange or the in-machine metadata adapter couldn't be reached; the only class the client retries |
 
