@@ -253,6 +253,7 @@ export type {
   OrgMachineDefaults,
   OrgMachineLimit,
   OrgMember,
+  OrgMemberMachine,
   OrgMembers,
   OrgRdpDefault,
   OrgRdpDefaultResult,

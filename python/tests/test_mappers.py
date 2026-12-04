@@ -788,3 +788,25 @@ def test_invites_carry_their_email_status():
         )
     )
     assert [i.email_status for i in members.invites] == ["bounced", ""]
+
+    # An admin's view names each member's machines the org pays for.
+    roster = m.org_members(
+        api_pb2.GetOrgMembersResponse(
+            members=[
+                api_pb2.OrgMemberInfo(
+                    user_id="usr_1",
+                    role="member",
+                    machines=[
+                        api_pb2.OrgMemberMachine(id="vm-1", name="db", shared=False),
+                        api_pb2.OrgMemberMachine(id="vm-2", name="web", shared=True),
+                    ],
+                ),
+                api_pb2.OrgMemberInfo(user_id="usr_2", role="owner"),
+            ]
+        )
+    )
+    assert [(vm.name, vm.shared) for vm in roster.members[0].machines] == [
+        ("db", False),
+        ("web", True),
+    ]
+    assert roster.members[1].machines == []

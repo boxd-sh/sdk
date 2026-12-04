@@ -2005,8 +2005,10 @@ class BoxdApiServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def RemoveOrgMember(self, request, context):
-        """Refused for an org owner/admin (only the platform can remove those) or a member
-        who still owns VMs billed to this org — same guardrails as the console.
+        """Refused for an org owner/admin (only the platform can remove those). A
+        member who still owns machines billed to this org (shared or private) is
+        refused too, with the machines named, unless `delete_machines` asks for
+        them to be deleted with the removal. Same rules as the console.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

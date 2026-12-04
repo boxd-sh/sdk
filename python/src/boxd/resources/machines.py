@@ -899,6 +899,7 @@ class Machines(Namespace):
         all_contexts: bool = False,
         labels: Mapping[str, str] | Sequence[str] | None = None,
         region: str | None = None,
+        owner: str | None = None,
     ) -> RegionalList[Machine]:
         """List machines — personal by default, or an org's with `org`.
 
@@ -909,6 +910,9 @@ class Machines(Namespace):
         means "equals" on each pair (``{"env": "prod"}``), a list takes
         selector strings, ``"key=value"`` (equals) or ``"key"`` (has the key),
         e.g. ``["env=prod", "gpu"]``.
+
+        ``owner`` keeps only one person's machines: a user id or GitHub
+        username. Another member's private machines are never listed.
 
         Each machine's ``packages`` come without their ``output_tail``, to
         keep the list small; :meth:`get` has it.
@@ -921,13 +925,19 @@ class Machines(Namespace):
         """
         selector = req.label_selector(labels)
         if normalize(region) == ALL:
-            request = req.list_vms(org=org, all_contexts=all_contexts, labels=selector)
+            request = req.list_vms(
+                org=org, all_contexts=all_contexts, labels=selector, owner=owner
+            )
             pages, unavailable = self._transport.each_region(
                 "ListVms", request, org=org
             )
             return _machine_list(self._transport, selector, pages, unavailable)
         request = req.list_vms(
-            org=org, all_contexts=all_contexts, labels=selector, with_elsewhere=True
+            org=org,
+            all_contexts=all_contexts,
+            labels=selector,
+            with_elsewhere=True,
+            owner=owner,
         )
         resp = self._transport.call("ListVms", request, region=region)
         return _machine_list(
@@ -2251,18 +2261,26 @@ class AsyncMachines(Namespace):
         all_contexts: bool = False,
         labels: Mapping[str, str] | Sequence[str] | None = None,
         region: str | None = None,
+        owner: str | None = None,
     ) -> RegionalList[Machine]:
         """List machines — personal by default, or an org's with `org`.
-        ``labels`` and ``region`` (``"all"`` too): see :meth:`Machines.list`."""
+        ``labels``, ``owner`` and ``region`` (``"all"`` too): see
+        :meth:`Machines.list`."""
         selector = req.label_selector(labels)
         if normalize(region) == ALL:
-            request = req.list_vms(org=org, all_contexts=all_contexts, labels=selector)
+            request = req.list_vms(
+                org=org, all_contexts=all_contexts, labels=selector, owner=owner
+            )
             pages, unavailable = await self._transport.each_region(
                 "ListVms", request, org=org
             )
             return _machine_list(self._transport, selector, pages, unavailable)
         request = req.list_vms(
-            org=org, all_contexts=all_contexts, labels=selector, with_elsewhere=True
+            org=org,
+            all_contexts=all_contexts,
+            labels=selector,
+            with_elsewhere=True,
+            owner=owner,
         )
         resp = await self._transport.call("ListVms", request, region=region)
         return _machine_list(

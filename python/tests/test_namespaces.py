@@ -589,6 +589,49 @@ def test_list_filters_by_labels_as_selectors_or_a_dict():
     ]
 
 
+def test_list_sends_the_owner():
+    transport = FakeTransport([api_pb2.ListVmsResponse()] * 2)
+    machines = Machines(transport)
+    machines.list()
+    machines.list(owner="octocat")
+    assert [r.owner for _, r in transport.calls] == ["", "octocat"]
+
+
+def test_remove_member_deletes_their_machines_only_when_asked():
+    from boxd.resources.orgs import Orgs
+
+    transport = FakeTransport(
+        [
+            api_pb2.RemoveOrgMemberResponse(),
+            api_pb2.RemoveOrgMemberResponse(deleted_machines=["db", "web"]),
+        ]
+    )
+    orgs = Orgs(transport)
+    assert orgs.remove_member("usr_1", "acme") == []
+    assert orgs.remove_member("usr_1", "acme", delete_machines=True) == ["db", "web"]
+    (m1, r1), (_, r2) = transport.calls
+    assert m1 == "RemoveOrgMember"
+    assert (r1.org_id, r1.user_id, r1.delete_machines) == ("acme", "usr_1", False)
+    assert r2.delete_machines is True
+
+
+@pytest.mark.asyncio
+async def test_async_remove_member_and_owner_match_sync():
+    from boxd.resources.orgs import AsyncOrgs
+
+    transport = FakeAsyncTransport(
+        [
+            api_pb2.RemoveOrgMemberResponse(deleted_machines=["web"]),
+            api_pb2.ListVmsResponse(),
+        ]
+    )
+    assert await AsyncOrgs(transport).remove_member("usr_1", delete_machines=True) == ["web"]
+    await AsyncMachines(transport).list(owner="usr_1")
+    (_, remove), (_, listing) = transport.calls
+    assert remove.delete_machines is True
+    assert listing.owner == "usr_1"
+
+
 def test_list_checks_the_labels_again_on_the_client():
     # A server from before labels ignores the selector and sends every
     # machine, with no labels: none of them may come back as a match.

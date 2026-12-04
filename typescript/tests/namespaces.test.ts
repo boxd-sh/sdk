@@ -302,7 +302,14 @@ describe("machines", () => {
       labelSelector: [],
       // The counts in the org's other regions come back with the list.
       withElsewhere: true,
+      owner: "",
     });
+  });
+
+  it("list passes the owner through", async () => {
+    const t = new FakeTransport([{ vms: [] }]);
+    await new Machines(asTransport(t)).list({ owner: "octocat" });
+    expect(t.calls[0]!.req.owner).toBe("octocat");
   });
 
   it("list filters by labels, as selector strings or an object", async () => {
@@ -1520,6 +1527,16 @@ describe("orgs", () => {
     expect(await orgs.getDomain("o1")).toBeNull();
     await orgs.clearDomain("o1");
     expect(t.calls.map((c) => c.method)).toEqual(["SetOrgDomain", "GetOrgDomain", "ClearOrgDomain"]);
+  });
+
+  it("removeMember deletes the member's machines only when asked", async () => {
+    const t = new FakeTransport([{ deletedMachines: [] }, { deletedMachines: ["db", "web"] }]);
+    const orgs = new Orgs(asTransport(t));
+    expect(await orgs.removeMember("usr_1", "acme")).toEqual([]);
+    expect(await orgs.removeMember("usr_1", "acme", { deleteMachines: true })).toEqual(["db", "web"]);
+    expect(t.calls.map((c) => c.method)).toEqual(["RemoveOrgMember", "RemoveOrgMember"]);
+    expect(t.calls[0]!.req).toEqual({ orgId: "acme", userId: "usr_1", deleteMachines: false });
+    expect(t.calls[1]!.req.deleteMachines).toBe(true);
   });
 
   it("set/get/clear machine defaults", async () => {

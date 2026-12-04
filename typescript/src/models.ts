@@ -1891,6 +1891,14 @@ export function toCreatedOrg(o: CreateOrgResponse): CreatedOrg {
 
 export type OrgRole = "owner" | "admin" | "member";
 
+/** A machine a member owns that the org pays for. */
+export interface OrgMemberMachine {
+  id: string;
+  name: string;
+  /** Shared with the org; `false` = private to its owner. */
+  shared: boolean;
+}
+
 export interface OrgMember {
   userId: string;
   role: OrgRole | string;
@@ -1898,6 +1906,13 @@ export interface OrgMember {
   displayName: string;
   /** Empty when the member isn't signed in via GitHub. */
   githubUsername: string;
+  /**
+   * The machines this member owns that the org pays for, shared and
+   * private: what `Orgs.removeMember` with `deleteMachines` deletes. Filled
+   * for an org admin's session or API key; empty for a plain member and for
+   * a credential from inside a machine.
+   */
+  machines: OrgMemberMachine[];
 }
 
 export function toOrgMember(m: OrgMemberInfo): OrgMember {
@@ -1906,6 +1921,7 @@ export function toOrgMember(m: OrgMemberInfo): OrgMember {
     role: m.role as OrgRole,
     displayName: m.displayName,
     githubUsername: m.githubUsername,
+    machines: (m.machines ?? []).map((vm) => ({ id: vm.id, name: vm.name, shared: vm.shared })),
   };
 }
 

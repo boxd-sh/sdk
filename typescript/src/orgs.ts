@@ -239,12 +239,20 @@ export class Orgs {
   /**
    * Remove a plain member from the org. Requires org admin.
    *
-   * Refused for an org owner/admin (only the platform can remove those) or for a
-   * member who still owns machines billed to this org — move them to
-   * personal billing or destroy them first. `org` defaults to your home org.
+   * Refused for an org owner/admin (only the platform can remove those). A
+   * member who still owns machines this org pays for (shared or private,
+   * `OrgMember.machines`) is refused too, with the machines named, unless
+   * `deleteMachines` deletes them with the removal. Deleting is permanent.
+   * `org` defaults to your home org. Resolves to the names of the machines
+   * deleted.
    */
-  async removeMember(userId: string, org = ""): Promise<void> {
-    await this.transport.unary(BoxdApiDefinition.methods.removeOrgMember, { orgId: org, userId });
+  async removeMember(userId: string, org = "", params: { deleteMachines?: boolean } = {}): Promise<string[]> {
+    const resp = await this.transport.unary(BoxdApiDefinition.methods.removeOrgMember, {
+      orgId: org,
+      userId,
+      deleteMachines: params.deleteMachines ?? false,
+    });
+    return resp.deletedMachines ?? [];
   }
 
   /**

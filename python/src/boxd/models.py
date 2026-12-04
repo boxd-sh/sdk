@@ -1487,6 +1487,15 @@ class CreatedOrg(BaseModel):
 OrgRole = Literal["owner", "admin", "member"]
 
 
+class OrgMemberMachine(BaseModel):
+    """A machine a member owns that the org pays for."""
+
+    id: str
+    name: str
+    shared: bool
+    """Shared with the org; ``False`` = private to its owner."""
+
+
 class OrgMember(BaseModel):
     user_id: str
     role: OrgRole | str
@@ -1494,6 +1503,11 @@ class OrgMember(BaseModel):
     """Empty when the member has none set."""
     github_username: str
     """Empty when the member isn't signed in via GitHub."""
+    machines: list[OrgMemberMachine] = []
+    """The machines this member owns that the org pays for, shared and
+    private: what :meth:`Orgs.remove_member` with ``delete_machines=True``
+    deletes. Filled for an org admin's session or API key; empty for a plain
+    member and for a credential from inside a machine."""
 
 
 class OrgInvite(BaseModel):

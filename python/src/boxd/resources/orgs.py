@@ -113,17 +113,24 @@ class Orgs(Namespace):
             "RevokeOrgInvite", api_pb2.RevokeOrgInviteRequest(token=token)
         )
 
-    def remove_member(self, user_id: str, org: str = "") -> None:
+    def remove_member(
+        self, user_id: str, org: str = "", *, delete_machines: bool = False
+    ) -> list[str]:
         """Remove a plain member from the org. Requires org admin.
 
-        Refused for an org owner/admin (only the platform can remove those) or for a
-        member who still owns machines billed to this org — move them to
-        personal billing or destroy them first.
+        Refused for an org owner/admin (only the platform can remove those).
+        A member who still owns machines this org pays for (shared or
+        private, :attr:`OrgMember.machines`) is refused too, with the machines
+        named, unless ``delete_machines=True`` deletes them with the removal.
+        Deleting is permanent. Returns the names of the machines deleted.
         """
-        self._transport.call(
+        resp = self._transport.call(
             "RemoveOrgMember",
-            api_pb2.RemoveOrgMemberRequest(org_id=org, user_id=user_id),
+            api_pb2.RemoveOrgMemberRequest(
+                org_id=org, user_id=user_id, delete_machines=delete_machines
+            ),
         )
+        return list(resp.deleted_machines)
 
     def set_member_role(self, user_id: str, role: str, org: str = "") -> None:
         """Promote a member to ``"admin"`` or demote an admin to ``"member"``.
@@ -705,17 +712,24 @@ class AsyncOrgs(Namespace):
             "RevokeOrgInvite", api_pb2.RevokeOrgInviteRequest(token=token)
         )
 
-    async def remove_member(self, user_id: str, org: str = "") -> None:
+    async def remove_member(
+        self, user_id: str, org: str = "", *, delete_machines: bool = False
+    ) -> list[str]:
         """Remove a plain member from the org. Requires org admin.
 
-        Refused for an org owner/admin (only the platform can remove those) or for a
-        member who still owns machines billed to this org — move them to
-        personal billing or destroy them first.
+        Refused for an org owner/admin (only the platform can remove those).
+        A member who still owns machines this org pays for (shared or
+        private, :attr:`OrgMember.machines`) is refused too, with the machines
+        named, unless ``delete_machines=True`` deletes them with the removal.
+        Deleting is permanent. Returns the names of the machines deleted.
         """
-        await self._transport.call(
+        resp = await self._transport.call(
             "RemoveOrgMember",
-            api_pb2.RemoveOrgMemberRequest(org_id=org, user_id=user_id),
+            api_pb2.RemoveOrgMemberRequest(
+                org_id=org, user_id=user_id, delete_machines=delete_machines
+            ),
         )
+        return list(resp.deleted_machines)
 
     async def set_member_role(self, user_id: str, role: str, org: str = "") -> None:
         """Promote a member to ``"admin"`` or demote an admin to ``"member"``.

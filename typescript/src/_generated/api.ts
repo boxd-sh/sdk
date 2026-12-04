@@ -1600,6 +1600,12 @@ export interface ListVmsRequest {
   labelSelector: string[];
   /** Also count the org's machines in its other regions (`elsewhere`). */
   withElsewhere: boolean;
+  /**
+   * Only the machines this person owns: a user id, or a GitHub username
+   * (without the @). Empty = everyone's. It narrows what the caller can
+   * already list; another member's private machines stay out of it.
+   */
+  owner: string;
 }
 
 export interface ListVmsResponse {
@@ -4467,6 +4473,21 @@ export interface OrgMemberInfo {
   displayName: string;
   /** "" when not signed in via GitHub */
   githubUsername: string;
+  /**
+   * The machines this member owns that the org pays for, shared and private,
+   * by name: what removing them would delete with
+   * `RemoveOrgMemberRequest.delete_machines`. Filled for an org admin's
+   * session or API key, which see the same machines in GetOrgUsage; empty
+   * for a plain member and for a credential from inside a machine.
+   */
+  machines: OrgMemberMachine[];
+}
+
+export interface OrgMemberMachine {
+  id: string;
+  name: string;
+  /** shared with the org; false = private to its owner */
+  shared: boolean;
 }
 
 export interface OrgInviteInfo {
@@ -4524,9 +4545,20 @@ export interface RemoveOrgMemberRequest {
   /** name or id; "" = your home org */
   orgId: string;
   userId: string;
+  /**
+   * Delete every machine the member owns that this org pays for, shared and
+   * private, then remove them. Without it the removal is refused while they
+   * own any (FAILED_PRECONDITION, naming the machines). Deleting is permanent.
+   */
+  deleteMachines: boolean;
 }
 
 export interface RemoveOrgMemberResponse {
+  /**
+   * The names of the machines `delete_machines` deleted; empty when it
+   * deleted none.
+   */
+  deletedMachines: string[];
 }
 
 export interface SetOrgMemberRoleRequest {
@@ -11882,7 +11914,7 @@ export const VmSource: MessageFns<VmSource> = {
 };
 
 function createBaseListVmsRequest(): ListVmsRequest {
-  return { org: "", allContexts: false, labelSelector: [], withElsewhere: false };
+  return { org: "", allContexts: false, labelSelector: [], withElsewhere: false, owner: "" };
 }
 
 export const ListVmsRequest: MessageFns<ListVmsRequest> = {
@@ -11898,6 +11930,9 @@ export const ListVmsRequest: MessageFns<ListVmsRequest> = {
     }
     if (message.withElsewhere !== false) {
       writer.uint32(32).bool(message.withElsewhere);
+    }
+    if (message.owner !== "") {
+      writer.uint32(42).string(message.owner);
     }
     return writer;
   },
@@ -11941,6 +11976,14 @@ export const ListVmsRequest: MessageFns<ListVmsRequest> = {
           message.withElsewhere = reader.bool();
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.owner = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -11968,6 +12011,7 @@ export const ListVmsRequest: MessageFns<ListVmsRequest> = {
         : isSet(object.with_elsewhere)
         ? globalThis.Boolean(object.with_elsewhere)
         : false,
+      owner: isSet(object.owner) ? globalThis.String(object.owner) : "",
     };
   },
 
@@ -11985,6 +12029,9 @@ export const ListVmsRequest: MessageFns<ListVmsRequest> = {
     if (message.withElsewhere !== false) {
       obj.withElsewhere = message.withElsewhere;
     }
+    if (message.owner !== "") {
+      obj.owner = message.owner;
+    }
     return obj;
   },
 
@@ -11997,6 +12044,7 @@ export const ListVmsRequest: MessageFns<ListVmsRequest> = {
     message.allContexts = object.allContexts ?? false;
     message.labelSelector = object.labelSelector?.map((e) => e) || [];
     message.withElsewhere = object.withElsewhere ?? false;
+    message.owner = object.owner ?? "";
     return message;
   },
 };
@@ -38488,7 +38536,7 @@ export const GetOrgMembersResponse: MessageFns<GetOrgMembersResponse> = {
 };
 
 function createBaseOrgMemberInfo(): OrgMemberInfo {
-  return { userId: "", role: "", displayName: "", githubUsername: "" };
+  return { userId: "", role: "", displayName: "", githubUsername: "", machines: [] };
 }
 
 export const OrgMemberInfo: MessageFns<OrgMemberInfo> = {
@@ -38504,6 +38552,9 @@ export const OrgMemberInfo: MessageFns<OrgMemberInfo> = {
     }
     if (message.githubUsername !== "") {
       writer.uint32(34).string(message.githubUsername);
+    }
+    for (const v of message.machines) {
+      OrgMemberMachine.encode(v!, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -38547,6 +38598,14 @@ export const OrgMemberInfo: MessageFns<OrgMemberInfo> = {
           message.githubUsername = reader.string();
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.machines.push(OrgMemberMachine.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -38574,6 +38633,9 @@ export const OrgMemberInfo: MessageFns<OrgMemberInfo> = {
         : isSet(object.github_username)
         ? globalThis.String(object.github_username)
         : "",
+      machines: globalThis.Array.isArray(object?.machines)
+        ? object.machines.map((e: any) => OrgMemberMachine.fromJSON(e))
+        : [],
     };
   },
 
@@ -38591,6 +38653,9 @@ export const OrgMemberInfo: MessageFns<OrgMemberInfo> = {
     if (message.githubUsername !== "") {
       obj.githubUsername = message.githubUsername;
     }
+    if (message.machines?.length) {
+      obj.machines = message.machines.map((e) => OrgMemberMachine.toJSON(e));
+    }
     return obj;
   },
 
@@ -38603,6 +38668,99 @@ export const OrgMemberInfo: MessageFns<OrgMemberInfo> = {
     message.role = object.role ?? "";
     message.displayName = object.displayName ?? "";
     message.githubUsername = object.githubUsername ?? "";
+    message.machines = object.machines?.map((e) => OrgMemberMachine.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseOrgMemberMachine(): OrgMemberMachine {
+  return { id: "", name: "", shared: false };
+}
+
+export const OrgMemberMachine: MessageFns<OrgMemberMachine> = {
+  encode(message: OrgMemberMachine, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.name !== "") {
+      writer.uint32(18).string(message.name);
+    }
+    if (message.shared !== false) {
+      writer.uint32(24).bool(message.shared);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OrgMemberMachine {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseOrgMemberMachine();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.id = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.shared = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): OrgMemberMachine {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      shared: isSet(object.shared) ? globalThis.Boolean(object.shared) : false,
+    };
+  },
+
+  toJSON(message: OrgMemberMachine): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.shared !== false) {
+      obj.shared = message.shared;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<OrgMemberMachine>): OrgMemberMachine {
+    return OrgMemberMachine.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<OrgMemberMachine>): OrgMemberMachine {
+    const message = createBaseOrgMemberMachine();
+    message.id = object.id ?? "";
+    message.name = object.name ?? "";
+    message.shared = object.shared ?? false;
     return message;
   },
 };
@@ -39117,7 +39275,7 @@ export const RevokeOrgInviteResponse: MessageFns<RevokeOrgInviteResponse> = {
 };
 
 function createBaseRemoveOrgMemberRequest(): RemoveOrgMemberRequest {
-  return { orgId: "", userId: "" };
+  return { orgId: "", userId: "", deleteMachines: false };
 }
 
 export const RemoveOrgMemberRequest: MessageFns<RemoveOrgMemberRequest> = {
@@ -39127,6 +39285,9 @@ export const RemoveOrgMemberRequest: MessageFns<RemoveOrgMemberRequest> = {
     }
     if (message.userId !== "") {
       writer.uint32(18).string(message.userId);
+    }
+    if (message.deleteMachines !== false) {
+      writer.uint32(24).bool(message.deleteMachines);
     }
     return writer;
   },
@@ -39154,6 +39315,14 @@ export const RemoveOrgMemberRequest: MessageFns<RemoveOrgMemberRequest> = {
           message.userId = reader.string();
           continue;
         }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.deleteMachines = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -39175,6 +39344,11 @@ export const RemoveOrgMemberRequest: MessageFns<RemoveOrgMemberRequest> = {
         : isSet(object.user_id)
         ? globalThis.String(object.user_id)
         : "",
+      deleteMachines: isSet(object.deleteMachines)
+        ? globalThis.Boolean(object.deleteMachines)
+        : isSet(object.delete_machines)
+        ? globalThis.Boolean(object.delete_machines)
+        : false,
     };
   },
 
@@ -39186,6 +39360,9 @@ export const RemoveOrgMemberRequest: MessageFns<RemoveOrgMemberRequest> = {
     if (message.userId !== "") {
       obj.userId = message.userId;
     }
+    if (message.deleteMachines !== false) {
+      obj.deleteMachines = message.deleteMachines;
+    }
     return obj;
   },
 
@@ -39196,16 +39373,20 @@ export const RemoveOrgMemberRequest: MessageFns<RemoveOrgMemberRequest> = {
     const message = createBaseRemoveOrgMemberRequest();
     message.orgId = object.orgId ?? "";
     message.userId = object.userId ?? "";
+    message.deleteMachines = object.deleteMachines ?? false;
     return message;
   },
 };
 
 function createBaseRemoveOrgMemberResponse(): RemoveOrgMemberResponse {
-  return {};
+  return { deletedMachines: [] };
 }
 
 export const RemoveOrgMemberResponse: MessageFns<RemoveOrgMemberResponse> = {
-  encode(_: RemoveOrgMemberResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: RemoveOrgMemberResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.deletedMachines) {
+      writer.uint32(10).string(v!);
+    }
     return writer;
   },
 
@@ -39216,6 +39397,14 @@ export const RemoveOrgMemberResponse: MessageFns<RemoveOrgMemberResponse> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.deletedMachines.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -39225,20 +39414,30 @@ export const RemoveOrgMemberResponse: MessageFns<RemoveOrgMemberResponse> = {
     return message;
   },
 
-  fromJSON(_: any): RemoveOrgMemberResponse {
-    return {};
+  fromJSON(object: any): RemoveOrgMemberResponse {
+    return {
+      deletedMachines: globalThis.Array.isArray(object?.deletedMachines)
+        ? object.deletedMachines.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.deleted_machines)
+        ? object.deleted_machines.map((e: any) => globalThis.String(e))
+        : [],
+    };
   },
 
-  toJSON(_: RemoveOrgMemberResponse): unknown {
+  toJSON(message: RemoveOrgMemberResponse): unknown {
     const obj: any = {};
+    if (message.deletedMachines?.length) {
+      obj.deletedMachines = message.deletedMachines;
+    }
     return obj;
   },
 
   create(base?: DeepPartial<RemoveOrgMemberResponse>): RemoveOrgMemberResponse {
     return RemoveOrgMemberResponse.fromPartial(base ?? {});
   },
-  fromPartial(_: DeepPartial<RemoveOrgMemberResponse>): RemoveOrgMemberResponse {
+  fromPartial(object: DeepPartial<RemoveOrgMemberResponse>): RemoveOrgMemberResponse {
     const message = createBaseRemoveOrgMemberResponse();
+    message.deletedMachines = object.deletedMachines?.map((e) => e) || [];
     return message;
   },
 };
@@ -43931,8 +44130,10 @@ export const BoxdApiService = {
     responseDeserialize: (value: Buffer): RevokeOrgInviteResponse => RevokeOrgInviteResponse.decode(value),
   },
   /**
-   * Refused for an org owner/admin (only the platform can remove those) or a member
-   * who still owns VMs billed to this org — same guardrails as the console.
+   * Refused for an org owner/admin (only the platform can remove those). A
+   * member who still owns machines billed to this org (shared or private) is
+   * refused too, with the machines named, unless `delete_machines` asks for
+   * them to be deleted with the removal. Same rules as the console.
    */
   removeOrgMember: {
     path: "/boxd.api.v1.BoxdApi/RemoveOrgMember" as const,
@@ -44650,8 +44851,10 @@ export interface BoxdApiServer extends UntypedServiceImplementation {
   inviteOrgMember: handleUnaryCall<InviteOrgMemberRequest, InviteOrgMemberResponse>;
   revokeOrgInvite: handleUnaryCall<RevokeOrgInviteRequest, RevokeOrgInviteResponse>;
   /**
-   * Refused for an org owner/admin (only the platform can remove those) or a member
-   * who still owns VMs billed to this org — same guardrails as the console.
+   * Refused for an org owner/admin (only the platform can remove those). A
+   * member who still owns machines billed to this org (shared or private) is
+   * refused too, with the machines named, unless `delete_machines` asks for
+   * them to be deleted with the removal. Same rules as the console.
    */
   removeOrgMember: handleUnaryCall<RemoveOrgMemberRequest, RemoveOrgMemberResponse>;
   /**
@@ -47222,8 +47425,10 @@ export interface BoxdApiClient extends Client {
     callback: (error: ServiceError | null, response: RevokeOrgInviteResponse) => void,
   ): ClientUnaryCall;
   /**
-   * Refused for an org owner/admin (only the platform can remove those) or a member
-   * who still owns VMs billed to this org — same guardrails as the console.
+   * Refused for an org owner/admin (only the platform can remove those). A
+   * member who still owns machines billed to this org (shared or private) is
+   * refused too, with the machines named, unless `delete_machines` asks for
+   * them to be deleted with the removal. Same rules as the console.
    */
   removeOrgMember(
     request: RemoveOrgMemberRequest,

@@ -287,6 +287,11 @@ export interface MachineListParams {
    * `["env=prod", "gpu"]`.
    */
   labels?: string[] | Record<string, string>;
+  /**
+   * Keep only one person's machines: a user id or GitHub username. Another
+   * member's private machines are never listed.
+   */
+  owner?: string;
 }
 
 export interface MachineUpdateLabelsParams extends RegionOption {
@@ -956,6 +961,7 @@ export class Machines {
       allContexts: params.allContexts ?? false,
       labelSelector: selector,
       withElsewhere: false,
+      owner: params.owner ?? "",
     };
     const region = normalizeRegion(params.region);
     const all = region === ALL_REGIONS;

@@ -266,12 +266,14 @@ def list_vms(
     all_contexts: bool,
     labels: Mapping[str, str] | Sequence[str] | None = None,
     with_elsewhere: bool = False,
+    owner: str | None = None,
 ) -> api_pb2.ListVmsRequest:
     return api_pb2.ListVmsRequest(
         org=org or "",
         all_contexts=all_contexts,
         label_selector=label_selector(labels),
         with_elsewhere=with_elsewhere,
+        owner=owner or "",
     )
 
 

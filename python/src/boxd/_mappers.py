@@ -100,6 +100,7 @@ from .models import (
     OrgMachineDefaults,
     OrgMachineLimit,
     OrgMember,
+    OrgMemberMachine,
     OrgMembers,
     OrgRdpDefault,
     OrgRdpDefaultResult,
@@ -1029,6 +1030,10 @@ def org_member(msg) -> OrgMember:
         role=msg.role,
         display_name=msg.display_name,
         github_username=msg.github_username,
+        machines=[
+            OrgMemberMachine(id=vm.id, name=vm.name, shared=vm.shared)
+            for vm in msg.machines
+        ],
     )
 
 

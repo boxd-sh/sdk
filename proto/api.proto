@@ -455,8 +455,10 @@ service BoxdApi {
   // configured, same fallback the console relies on.
   rpc InviteOrgMember(InviteOrgMemberRequest) returns (InviteOrgMemberResponse);
   rpc RevokeOrgInvite(RevokeOrgInviteRequest) returns (RevokeOrgInviteResponse);
-  // Refused for an org owner/admin (only the platform can remove those) or a member
-  // who still owns VMs billed to this org — same guardrails as the console.
+  // Refused for an org owner/admin (only the platform can remove those). A
+  // member who still owns machines billed to this org (shared or private) is
+  // refused too, with the machines named, unless `delete_machines` asks for
+  // them to be deleted with the removal. Same rules as the console.
   rpc RemoveOrgMember(RemoveOrgMemberRequest) returns (RemoveOrgMemberResponse);
   // Promote a member to admin, or demote an admin back to member. Refused for
   // the owner (ownership is transferred by the platform) and for a target
@@ -1281,6 +1283,10 @@ message ListVmsRequest {
   repeated string label_selector = 3;
   // Also count the org's machines in its other regions (`elsewhere`).
   bool with_elsewhere = 4;
+  // Only the machines this person owns: a user id, or a GitHub username
+  // (without the @). Empty = everyone's. It narrows what the caller can
+  // already list; another member's private machines stay out of it.
+  string owner = 5;
 }
 message ListVmsResponse {
   repeated GetVmResponse vms = 1;
@@ -3611,6 +3617,17 @@ message OrgMemberInfo {
   string role            = 2;  // "owner" | "admin" | "member"
   string display_name    = 3;  // "" when the member has none set
   string github_username = 4;  // "" when not signed in via GitHub
+  // The machines this member owns that the org pays for, shared and private,
+  // by name: what removing them would delete with
+  // `RemoveOrgMemberRequest.delete_machines`. Filled for an org admin's
+  // session or API key, which see the same machines in GetOrgUsage; empty
+  // for a plain member and for a credential from inside a machine.
+  repeated OrgMemberMachine machines = 5;
+}
+message OrgMemberMachine {
+  string id     = 1;
+  string name   = 2;
+  bool   shared = 3;  // shared with the org; false = private to its owner
 }
 message OrgInviteInfo {
   string token      = 1;
@@ -3653,8 +3670,16 @@ message RevokeOrgInviteResponse {}
 message RemoveOrgMemberRequest {
   string org_id  = 1;  // name or id; "" = your home org
   string user_id = 2;
+  // Delete every machine the member owns that this org pays for, shared and
+  // private, then remove them. Without it the removal is refused while they
+  // own any (FAILED_PRECONDITION, naming the machines). Deleting is permanent.
+  bool delete_machines = 3;
 }
-message RemoveOrgMemberResponse {}
+message RemoveOrgMemberResponse {
+  // The names of the machines `delete_machines` deleted; empty when it
+  // deleted none.
+  repeated string deleted_machines = 1;
+}
 
 message SetOrgMemberRoleRequest {
   string org_id  = 1;  // name or id; "" = your home org

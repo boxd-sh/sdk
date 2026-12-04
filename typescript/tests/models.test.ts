@@ -10,6 +10,7 @@ import {
   toCheckpoint,
   toInvitedOrgMember,
   toOrgInvite,
+  toOrgMember,
   toDisk,
   toOrg,
   toEnvVar,
@@ -954,5 +955,25 @@ describe("billing activity", () => {
     expect(older.comped).toBe(false);
     expect(older.chargedThrough).toBeNull();
     expect(older.entries[0].charges).toBe(0);
+  });
+});
+
+describe("toOrgMember", () => {
+  it("carries an admin's view of the member's machines", () => {
+    const m = toOrgMember({
+      userId: "usr_1",
+      role: "member",
+      displayName: "",
+      githubUsername: "octocat",
+      machines: [
+        { id: "vm-1", name: "db", shared: false },
+        { id: "vm-2", name: "web", shared: true },
+      ],
+    });
+    expect(m.machines).toEqual([
+      { id: "vm-1", name: "db", shared: false },
+      { id: "vm-2", name: "web", shared: true },
+    ]);
+    expect(toOrgMember({ userId: "usr_2", role: "owner", displayName: "", githubUsername: "", machines: [] }).machines).toEqual([]);
   });
 });
