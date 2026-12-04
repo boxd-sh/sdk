@@ -1,6 +1,6 @@
 {
   "name": "@boxd-sh/sdk",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "TypeScript SDK for the boxd cloud VM platform",
   "license": "MIT",
   "author": "Azin",
