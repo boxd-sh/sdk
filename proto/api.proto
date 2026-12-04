@@ -172,6 +172,10 @@ service BoxdApi {
   rpc CreateProxy(CreateProxyRequest)       returns (CreateProxyResponse);
   rpc DeleteProxy(DeleteProxyRequest)       returns (DeleteProxyResponse);
   rpc SetProxyPort(SetProxyPortRequest)     returns (SetProxyPortResponse);
+  // Whether a proxy requires a boxd sign-in: "on", "off", or
+  // "inherit" (follow the org default, see SetOrgProxyAuthDefault). Whoever
+  // may manage the machine may set it.
+  rpc SetProxyAuth(SetProxyAuthRequest)     returns (SetProxyAuthResponse);
   rpc UploadFile(UploadFileRequest)         returns (UploadFileResponse);
   // Streaming upload: lifts the 4 MiB single-message gRPC cap of UploadFile.
   // The first chunk carries vm_id/path/total_size; subsequent chunks carry
@@ -414,6 +418,15 @@ service BoxdApi {
   rpc SetOrgBotProtectionDefault(SetOrgBotProtectionDefaultRequest) returns (SetOrgBotProtectionDefaultResponse);
   rpc GetOrgBotProtectionDefault(GetOrgBotProtectionDefaultRequest) returns (GetOrgBotProtectionDefaultResponse);
 
+  // The org's default proxy sign-in: whether the proxies of the
+  // org's machines that inherit (ProxyInfo.auth_setting "inherit", every
+  // proxy until someone sets its own) require a boxd sign-in. It is not
+  // copied onto proxies: a change reaches every inheriting proxy at once,
+  // and a proxy with its own setting keeps it. Set requires org admin; Get is
+  // readable by any member.
+  rpc SetOrgProxyAuthDefault(SetOrgProxyAuthDefaultRequest) returns (SetOrgProxyAuthDefaultResponse);
+  rpc GetOrgProxyAuthDefault(GetOrgProxyAuthDefaultRequest) returns (GetOrgProxyAuthDefaultResponse);
+
   // The org's machine limit (how many machines it may have at once) and
   // asking for a higher one. Get is readable by any member, with a login or
   // an API key issued for the org. Request is the org owner's: with their
@@ -554,6 +567,10 @@ message NetworkConfig {
 message ProxyEntry {
   string name = 1;
   uint32 port = 2;  // 0 = auto-detect
+  // Require a boxd sign-in: "on" | "off" | "inherit"; "" = inherit (the org
+  // default). On a create from a snapshot that already has this route, "on"
+  // or "off" replaces the snapshot's setting.
+  string auth = 3;
 }
 
 message VolumeMount {
@@ -1828,6 +1845,21 @@ message ProxyInfo {
   // rendered inside `port_display`, and to what the proxy picks: the locked port when
   // port_mode="locked", else the detected port, falling back to 8000.
   uint32 effective_port = 9;
+
+  // Authenticated proxies. `auth`: whether a visitor must be signed
+  // in to boxd, with access to the machine, before this proxy forwards
+  // anything. `auth_setting`: the proxy's own setting, "on" | "off" |
+  // "inherit". `auth_source`: where `auth` comes from, "proxy" (its own
+  // setting) or "org" (it inherits the org default).
+  bool   auth         = 10;
+  string auth_setting = 11;
+  string auth_source  = 12;
+  // Whether boxd answers CORS preflights (an OPTIONS with Origin and
+  // Access-Control-Request-Method) for this proxy without a sign-in, so a
+  // page on another address of the same machine can call it with the
+  // visitor's sign-in. Preflights from any other origin are refused, and
+  // none reaches the app. Only matters while `auth`.
+  bool   auth_preflight = 13;
 }
 
 // Proxy NODES (cluster infrastructure), distinct from ProxyInfo above.
@@ -1858,6 +1890,9 @@ message CreateProxyRequest {
   uint32 port    = 3;
   // Machine id OR name. Preferred over `vm_name`.
   string vm      = 4;
+  // Require a boxd sign-in: "on" | "off" | "inherit"; "" = inherit
+  // (the org default).
+  string auth    = 5;
 }
 
 message CreateProxyResponse {
@@ -1865,6 +1900,34 @@ message CreateProxyResponse {
   string vm_name = 2;
   string domain  = 3;
   uint32 port    = 4;
+  // The new proxy's sign-in, see ProxyInfo.auth / auth_setting / auth_source.
+  // A server that predates proxy sign-in leaves `auth_setting` empty: it
+  // ignored `CreateProxyRequest.auth`, so the proxy requires no sign-in.
+  bool   auth         = 5;
+  string auth_setting = 6;
+  string auth_source  = 7;
+}
+
+message SetProxyAuthRequest {
+  string vm   = 1;  // machine id OR name
+  // The proxy's name; "" or "@" (or the machine's name) is the default
+  // proxy, which also serves `www.<vm>`.
+  string name = 2;
+  // "on" | "off" | "inherit" (follow the org default); "" leaves it as it
+  // is. At least one of `auth` and `allow_preflight` is required.
+  string auth = 3;
+  // Answer CORS preflights from the machine's other addresses without a
+  // sign-in, see ProxyInfo.auth_preflight. Absent leaves it as it is.
+  optional bool allow_preflight = 4;
+}
+
+message SetProxyAuthResponse {
+  // The proxy as it now resolves, see ProxyInfo.auth / auth_setting /
+  // auth_source / auth_preflight.
+  bool   auth           = 1;
+  string auth_setting   = 2;
+  string auth_source    = 3;
+  bool   auth_preflight = 4;
 }
 
 message DeleteProxyRequest {
@@ -3585,6 +3648,22 @@ message GetOrgBotProtectionDefaultResponse {
   // own default: what clearing the org default would give, and what the
   // console shows as "Platform setting (...)". "on" | "sleep_only".
   string platform_mode = 3;
+}
+
+message SetOrgProxyAuthDefaultRequest {
+  string org_id  = 1;  // name or id; "" = your home org
+  bool   enabled = 2;
+}
+
+message SetOrgProxyAuthDefaultResponse {}
+
+message GetOrgProxyAuthDefaultRequest {
+  string org_id = 1;  // name or id; "" = your home org
+}
+
+message GetOrgProxyAuthDefaultResponse {
+  // Whether the org's inheriting proxies require a boxd sign-in.
+  bool enabled = 1;
 }
 
 // --- Org creation & membership ---

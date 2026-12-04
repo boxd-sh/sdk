@@ -563,6 +563,12 @@ export interface ProxyEntry {
   name: string;
   /** 0 = auto-detect */
   port: number;
+  /**
+   * Require a boxd sign-in: "on" | "off" | "inherit"; "" = inherit (the org
+   * default). On a create from a snapshot that already has this route, "on"
+   * or "off" replaces the snapshot's setting.
+   */
+  auth: string;
 }
 
 export interface VolumeMount {
@@ -2270,6 +2276,24 @@ export interface ProxyInfo {
    * port_mode="locked", else the detected port, falling back to 8000.
    */
   effectivePort: number;
+  /**
+   * Authenticated proxies. `auth`: whether a visitor must be signed
+   * in to boxd, with access to the machine, before this proxy forwards
+   * anything. `auth_setting`: the proxy's own setting, "on" | "off" |
+   * "inherit". `auth_source`: where `auth` comes from, "proxy" (its own
+   * setting) or "org" (it inherits the org default).
+   */
+  auth: boolean;
+  authSetting: string;
+  authSource: string;
+  /**
+   * Whether boxd answers CORS preflights (an OPTIONS with Origin and
+   * Access-Control-Request-Method) for this proxy without a sign-in, so a
+   * page on another address of the same machine can call it with the
+   * visitor's sign-in. Preflights from any other origin are refused, and
+   * none reaches the app. Only matters while `auth`.
+   */
+  authPreflight: boolean;
 }
 
 /** Proxy NODES (cluster infrastructure), distinct from ProxyInfo above. */
@@ -2308,6 +2332,11 @@ export interface CreateProxyRequest {
   port: number;
   /** Machine id OR name. Preferred over `vm_name`. */
   vm: string;
+  /**
+   * Require a boxd sign-in: "on" | "off" | "inherit"; "" = inherit
+   * (the org default).
+   */
+  auth: string;
 }
 
 export interface CreateProxyResponse {
@@ -2315,6 +2344,45 @@ export interface CreateProxyResponse {
   vmName: string;
   domain: string;
   port: number;
+  /**
+   * The new proxy's sign-in, see ProxyInfo.auth / auth_setting / auth_source.
+   * A server that predates proxy sign-in leaves `auth_setting` empty: it
+   * ignored `CreateProxyRequest.auth`, so the proxy requires no sign-in.
+   */
+  auth: boolean;
+  authSetting: string;
+  authSource: string;
+}
+
+export interface SetProxyAuthRequest {
+  /** machine id OR name */
+  vm: string;
+  /**
+   * The proxy's name; "" or "@" (or the machine's name) is the default
+   * proxy, which also serves `www.<vm>`.
+   */
+  name: string;
+  /**
+   * "on" | "off" | "inherit" (follow the org default); "" leaves it as it
+   * is. At least one of `auth` and `allow_preflight` is required.
+   */
+  auth: string;
+  /**
+   * Answer CORS preflights from the machine's other addresses without a
+   * sign-in, see ProxyInfo.auth_preflight. Absent leaves it as it is.
+   */
+  allowPreflight?: boolean | undefined;
+}
+
+export interface SetProxyAuthResponse {
+  /**
+   * The proxy as it now resolves, see ProxyInfo.auth / auth_setting /
+   * auth_source / auth_preflight.
+   */
+  auth: boolean;
+  authSetting: string;
+  authSource: string;
+  authPreflight: boolean;
 }
 
 export interface DeleteProxyRequest {
@@ -4433,6 +4501,25 @@ export interface GetOrgBotProtectionDefaultResponse {
   platformMode: string;
 }
 
+export interface SetOrgProxyAuthDefaultRequest {
+  /** name or id; "" = your home org */
+  orgId: string;
+  enabled: boolean;
+}
+
+export interface SetOrgProxyAuthDefaultResponse {
+}
+
+export interface GetOrgProxyAuthDefaultRequest {
+  /** name or id; "" = your home org */
+  orgId: string;
+}
+
+export interface GetOrgProxyAuthDefaultResponse {
+  /** Whether the org's inheriting proxies require a boxd sign-in. */
+  enabled: boolean;
+}
+
 export interface CreateOrgRequest {
   name: string;
 }
@@ -5136,7 +5223,7 @@ export const NetworkConfig: MessageFns<NetworkConfig> = {
 };
 
 function createBaseProxyEntry(): ProxyEntry {
-  return { name: "", port: 0 };
+  return { name: "", port: 0, auth: "" };
 }
 
 export const ProxyEntry: MessageFns<ProxyEntry> = {
@@ -5146,6 +5233,9 @@ export const ProxyEntry: MessageFns<ProxyEntry> = {
     }
     if (message.port !== 0) {
       writer.uint32(16).uint32(message.port);
+    }
+    if (message.auth !== "") {
+      writer.uint32(26).string(message.auth);
     }
     return writer;
   },
@@ -5173,6 +5263,14 @@ export const ProxyEntry: MessageFns<ProxyEntry> = {
           message.port = reader.uint32();
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.auth = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5186,6 +5284,7 @@ export const ProxyEntry: MessageFns<ProxyEntry> = {
     return {
       name: isSet(object.name) ? globalThis.String(object.name) : "",
       port: isSet(object.port) ? globalThis.Number(object.port) : 0,
+      auth: isSet(object.auth) ? globalThis.String(object.auth) : "",
     };
   },
 
@@ -5197,6 +5296,9 @@ export const ProxyEntry: MessageFns<ProxyEntry> = {
     if (message.port !== 0) {
       obj.port = Math.round(message.port);
     }
+    if (message.auth !== "") {
+      obj.auth = message.auth;
+    }
     return obj;
   },
 
@@ -5207,6 +5309,7 @@ export const ProxyEntry: MessageFns<ProxyEntry> = {
     const message = createBaseProxyEntry();
     message.name = object.name ?? "";
     message.port = object.port ?? 0;
+    message.auth = object.auth ?? "";
     return message;
   },
 };
@@ -18141,6 +18244,10 @@ function createBaseProxyInfo(): ProxyInfo {
     vmId: "",
     portMode: "",
     effectivePort: 0,
+    auth: false,
+    authSetting: "",
+    authSource: "",
+    authPreflight: false,
   };
 }
 
@@ -18172,6 +18279,18 @@ export const ProxyInfo: MessageFns<ProxyInfo> = {
     }
     if (message.effectivePort !== 0) {
       writer.uint32(72).uint32(message.effectivePort);
+    }
+    if (message.auth !== false) {
+      writer.uint32(80).bool(message.auth);
+    }
+    if (message.authSetting !== "") {
+      writer.uint32(90).string(message.authSetting);
+    }
+    if (message.authSource !== "") {
+      writer.uint32(98).string(message.authSource);
+    }
+    if (message.authPreflight !== false) {
+      writer.uint32(104).bool(message.authPreflight);
     }
     return writer;
   },
@@ -18255,6 +18374,38 @@ export const ProxyInfo: MessageFns<ProxyInfo> = {
           message.effectivePort = reader.uint32();
           continue;
         }
+        case 10: {
+          if (tag !== 80) {
+            break;
+          }
+
+          message.auth = reader.bool();
+          continue;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.authSetting = reader.string();
+          continue;
+        }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.authSource = reader.string();
+          continue;
+        }
+        case 13: {
+          if (tag !== 104) {
+            break;
+          }
+
+          message.authPreflight = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -18299,6 +18450,22 @@ export const ProxyInfo: MessageFns<ProxyInfo> = {
         : isSet(object.effective_port)
         ? globalThis.Number(object.effective_port)
         : 0,
+      auth: isSet(object.auth) ? globalThis.Boolean(object.auth) : false,
+      authSetting: isSet(object.authSetting)
+        ? globalThis.String(object.authSetting)
+        : isSet(object.auth_setting)
+        ? globalThis.String(object.auth_setting)
+        : "",
+      authSource: isSet(object.authSource)
+        ? globalThis.String(object.authSource)
+        : isSet(object.auth_source)
+        ? globalThis.String(object.auth_source)
+        : "",
+      authPreflight: isSet(object.authPreflight)
+        ? globalThis.Boolean(object.authPreflight)
+        : isSet(object.auth_preflight)
+        ? globalThis.Boolean(object.auth_preflight)
+        : false,
     };
   },
 
@@ -18331,6 +18498,18 @@ export const ProxyInfo: MessageFns<ProxyInfo> = {
     if (message.effectivePort !== 0) {
       obj.effectivePort = Math.round(message.effectivePort);
     }
+    if (message.auth !== false) {
+      obj.auth = message.auth;
+    }
+    if (message.authSetting !== "") {
+      obj.authSetting = message.authSetting;
+    }
+    if (message.authSource !== "") {
+      obj.authSource = message.authSource;
+    }
+    if (message.authPreflight !== false) {
+      obj.authPreflight = message.authPreflight;
+    }
     return obj;
   },
 
@@ -18348,6 +18527,10 @@ export const ProxyInfo: MessageFns<ProxyInfo> = {
     message.vmId = object.vmId ?? "";
     message.portMode = object.portMode ?? "";
     message.effectivePort = object.effectivePort ?? 0;
+    message.auth = object.auth ?? false;
+    message.authSetting = object.authSetting ?? "";
+    message.authSource = object.authSource ?? "";
+    message.authPreflight = object.authPreflight ?? false;
     return message;
   },
 };
@@ -18534,7 +18717,7 @@ export const ProxyNodeInfo: MessageFns<ProxyNodeInfo> = {
 };
 
 function createBaseCreateProxyRequest(): CreateProxyRequest {
-  return { name: "", vmName: "", port: 0, vm: "" };
+  return { name: "", vmName: "", port: 0, vm: "", auth: "" };
 }
 
 export const CreateProxyRequest: MessageFns<CreateProxyRequest> = {
@@ -18550,6 +18733,9 @@ export const CreateProxyRequest: MessageFns<CreateProxyRequest> = {
     }
     if (message.vm !== "") {
       writer.uint32(34).string(message.vm);
+    }
+    if (message.auth !== "") {
+      writer.uint32(42).string(message.auth);
     }
     return writer;
   },
@@ -18593,6 +18779,14 @@ export const CreateProxyRequest: MessageFns<CreateProxyRequest> = {
           message.vm = reader.string();
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.auth = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -18612,6 +18806,7 @@ export const CreateProxyRequest: MessageFns<CreateProxyRequest> = {
         : "",
       port: isSet(object.port) ? globalThis.Number(object.port) : 0,
       vm: isSet(object.vm) ? globalThis.String(object.vm) : "",
+      auth: isSet(object.auth) ? globalThis.String(object.auth) : "",
     };
   },
 
@@ -18629,6 +18824,9 @@ export const CreateProxyRequest: MessageFns<CreateProxyRequest> = {
     if (message.vm !== "") {
       obj.vm = message.vm;
     }
+    if (message.auth !== "") {
+      obj.auth = message.auth;
+    }
     return obj;
   },
 
@@ -18641,12 +18839,13 @@ export const CreateProxyRequest: MessageFns<CreateProxyRequest> = {
     message.vmName = object.vmName ?? "";
     message.port = object.port ?? 0;
     message.vm = object.vm ?? "";
+    message.auth = object.auth ?? "";
     return message;
   },
 };
 
 function createBaseCreateProxyResponse(): CreateProxyResponse {
-  return { name: "", vmName: "", domain: "", port: 0 };
+  return { name: "", vmName: "", domain: "", port: 0, auth: false, authSetting: "", authSource: "" };
 }
 
 export const CreateProxyResponse: MessageFns<CreateProxyResponse> = {
@@ -18662,6 +18861,15 @@ export const CreateProxyResponse: MessageFns<CreateProxyResponse> = {
     }
     if (message.port !== 0) {
       writer.uint32(32).uint32(message.port);
+    }
+    if (message.auth !== false) {
+      writer.uint32(40).bool(message.auth);
+    }
+    if (message.authSetting !== "") {
+      writer.uint32(50).string(message.authSetting);
+    }
+    if (message.authSource !== "") {
+      writer.uint32(58).string(message.authSource);
     }
     return writer;
   },
@@ -18705,6 +18913,30 @@ export const CreateProxyResponse: MessageFns<CreateProxyResponse> = {
           message.port = reader.uint32();
           continue;
         }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.auth = reader.bool();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.authSetting = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.authSource = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -18724,6 +18956,17 @@ export const CreateProxyResponse: MessageFns<CreateProxyResponse> = {
         : "",
       domain: isSet(object.domain) ? globalThis.String(object.domain) : "",
       port: isSet(object.port) ? globalThis.Number(object.port) : 0,
+      auth: isSet(object.auth) ? globalThis.Boolean(object.auth) : false,
+      authSetting: isSet(object.authSetting)
+        ? globalThis.String(object.authSetting)
+        : isSet(object.auth_setting)
+        ? globalThis.String(object.auth_setting)
+        : "",
+      authSource: isSet(object.authSource)
+        ? globalThis.String(object.authSource)
+        : isSet(object.auth_source)
+        ? globalThis.String(object.auth_source)
+        : "",
     };
   },
 
@@ -18741,6 +18984,15 @@ export const CreateProxyResponse: MessageFns<CreateProxyResponse> = {
     if (message.port !== 0) {
       obj.port = Math.round(message.port);
     }
+    if (message.auth !== false) {
+      obj.auth = message.auth;
+    }
+    if (message.authSetting !== "") {
+      obj.authSetting = message.authSetting;
+    }
+    if (message.authSource !== "") {
+      obj.authSource = message.authSource;
+    }
     return obj;
   },
 
@@ -18753,6 +19005,241 @@ export const CreateProxyResponse: MessageFns<CreateProxyResponse> = {
     message.vmName = object.vmName ?? "";
     message.domain = object.domain ?? "";
     message.port = object.port ?? 0;
+    message.auth = object.auth ?? false;
+    message.authSetting = object.authSetting ?? "";
+    message.authSource = object.authSource ?? "";
+    return message;
+  },
+};
+
+function createBaseSetProxyAuthRequest(): SetProxyAuthRequest {
+  return { vm: "", name: "", auth: "", allowPreflight: undefined };
+}
+
+export const SetProxyAuthRequest: MessageFns<SetProxyAuthRequest> = {
+  encode(message: SetProxyAuthRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.vm !== "") {
+      writer.uint32(10).string(message.vm);
+    }
+    if (message.name !== "") {
+      writer.uint32(18).string(message.name);
+    }
+    if (message.auth !== "") {
+      writer.uint32(26).string(message.auth);
+    }
+    if (message.allowPreflight !== undefined) {
+      writer.uint32(32).bool(message.allowPreflight);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetProxyAuthRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetProxyAuthRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.vm = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.auth = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.allowPreflight = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetProxyAuthRequest {
+    return {
+      vm: isSet(object.vm) ? globalThis.String(object.vm) : "",
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      auth: isSet(object.auth) ? globalThis.String(object.auth) : "",
+      allowPreflight: isSet(object.allowPreflight)
+        ? globalThis.Boolean(object.allowPreflight)
+        : isSet(object.allow_preflight)
+        ? globalThis.Boolean(object.allow_preflight)
+        : undefined,
+    };
+  },
+
+  toJSON(message: SetProxyAuthRequest): unknown {
+    const obj: any = {};
+    if (message.vm !== "") {
+      obj.vm = message.vm;
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.auth !== "") {
+      obj.auth = message.auth;
+    }
+    if (message.allowPreflight !== undefined) {
+      obj.allowPreflight = message.allowPreflight;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<SetProxyAuthRequest>): SetProxyAuthRequest {
+    return SetProxyAuthRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<SetProxyAuthRequest>): SetProxyAuthRequest {
+    const message = createBaseSetProxyAuthRequest();
+    message.vm = object.vm ?? "";
+    message.name = object.name ?? "";
+    message.auth = object.auth ?? "";
+    message.allowPreflight = object.allowPreflight ?? undefined;
+    return message;
+  },
+};
+
+function createBaseSetProxyAuthResponse(): SetProxyAuthResponse {
+  return { auth: false, authSetting: "", authSource: "", authPreflight: false };
+}
+
+export const SetProxyAuthResponse: MessageFns<SetProxyAuthResponse> = {
+  encode(message: SetProxyAuthResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.auth !== false) {
+      writer.uint32(8).bool(message.auth);
+    }
+    if (message.authSetting !== "") {
+      writer.uint32(18).string(message.authSetting);
+    }
+    if (message.authSource !== "") {
+      writer.uint32(26).string(message.authSource);
+    }
+    if (message.authPreflight !== false) {
+      writer.uint32(32).bool(message.authPreflight);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetProxyAuthResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetProxyAuthResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.auth = reader.bool();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.authSetting = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.authSource = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.authPreflight = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetProxyAuthResponse {
+    return {
+      auth: isSet(object.auth) ? globalThis.Boolean(object.auth) : false,
+      authSetting: isSet(object.authSetting)
+        ? globalThis.String(object.authSetting)
+        : isSet(object.auth_setting)
+        ? globalThis.String(object.auth_setting)
+        : "",
+      authSource: isSet(object.authSource)
+        ? globalThis.String(object.authSource)
+        : isSet(object.auth_source)
+        ? globalThis.String(object.auth_source)
+        : "",
+      authPreflight: isSet(object.authPreflight)
+        ? globalThis.Boolean(object.authPreflight)
+        : isSet(object.auth_preflight)
+        ? globalThis.Boolean(object.auth_preflight)
+        : false,
+    };
+  },
+
+  toJSON(message: SetProxyAuthResponse): unknown {
+    const obj: any = {};
+    if (message.auth !== false) {
+      obj.auth = message.auth;
+    }
+    if (message.authSetting !== "") {
+      obj.authSetting = message.authSetting;
+    }
+    if (message.authSource !== "") {
+      obj.authSource = message.authSource;
+    }
+    if (message.authPreflight !== false) {
+      obj.authPreflight = message.authPreflight;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<SetProxyAuthResponse>): SetProxyAuthResponse {
+    return SetProxyAuthResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<SetProxyAuthResponse>): SetProxyAuthResponse {
+    const message = createBaseSetProxyAuthResponse();
+    message.auth = object.auth ?? false;
+    message.authSetting = object.authSetting ?? "";
+    message.authSource = object.authSource ?? "";
+    message.authPreflight = object.authPreflight ?? false;
     return message;
   },
 };
@@ -38134,6 +38621,251 @@ export const GetOrgBotProtectionDefaultResponse: MessageFns<GetOrgBotProtectionD
   },
 };
 
+function createBaseSetOrgProxyAuthDefaultRequest(): SetOrgProxyAuthDefaultRequest {
+  return { orgId: "", enabled: false };
+}
+
+export const SetOrgProxyAuthDefaultRequest: MessageFns<SetOrgProxyAuthDefaultRequest> = {
+  encode(message: SetOrgProxyAuthDefaultRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.orgId !== "") {
+      writer.uint32(10).string(message.orgId);
+    }
+    if (message.enabled !== false) {
+      writer.uint32(16).bool(message.enabled);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetOrgProxyAuthDefaultRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetOrgProxyAuthDefaultRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.orgId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.enabled = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetOrgProxyAuthDefaultRequest {
+    return {
+      orgId: isSet(object.orgId)
+        ? globalThis.String(object.orgId)
+        : isSet(object.org_id)
+        ? globalThis.String(object.org_id)
+        : "",
+      enabled: isSet(object.enabled) ? globalThis.Boolean(object.enabled) : false,
+    };
+  },
+
+  toJSON(message: SetOrgProxyAuthDefaultRequest): unknown {
+    const obj: any = {};
+    if (message.orgId !== "") {
+      obj.orgId = message.orgId;
+    }
+    if (message.enabled !== false) {
+      obj.enabled = message.enabled;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<SetOrgProxyAuthDefaultRequest>): SetOrgProxyAuthDefaultRequest {
+    return SetOrgProxyAuthDefaultRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<SetOrgProxyAuthDefaultRequest>): SetOrgProxyAuthDefaultRequest {
+    const message = createBaseSetOrgProxyAuthDefaultRequest();
+    message.orgId = object.orgId ?? "";
+    message.enabled = object.enabled ?? false;
+    return message;
+  },
+};
+
+function createBaseSetOrgProxyAuthDefaultResponse(): SetOrgProxyAuthDefaultResponse {
+  return {};
+}
+
+export const SetOrgProxyAuthDefaultResponse: MessageFns<SetOrgProxyAuthDefaultResponse> = {
+  encode(_: SetOrgProxyAuthDefaultResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetOrgProxyAuthDefaultResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetOrgProxyAuthDefaultResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): SetOrgProxyAuthDefaultResponse {
+    return {};
+  },
+
+  toJSON(_: SetOrgProxyAuthDefaultResponse): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create(base?: DeepPartial<SetOrgProxyAuthDefaultResponse>): SetOrgProxyAuthDefaultResponse {
+    return SetOrgProxyAuthDefaultResponse.fromPartial(base ?? {});
+  },
+  fromPartial(_: DeepPartial<SetOrgProxyAuthDefaultResponse>): SetOrgProxyAuthDefaultResponse {
+    const message = createBaseSetOrgProxyAuthDefaultResponse();
+    return message;
+  },
+};
+
+function createBaseGetOrgProxyAuthDefaultRequest(): GetOrgProxyAuthDefaultRequest {
+  return { orgId: "" };
+}
+
+export const GetOrgProxyAuthDefaultRequest: MessageFns<GetOrgProxyAuthDefaultRequest> = {
+  encode(message: GetOrgProxyAuthDefaultRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.orgId !== "") {
+      writer.uint32(10).string(message.orgId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetOrgProxyAuthDefaultRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetOrgProxyAuthDefaultRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.orgId = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetOrgProxyAuthDefaultRequest {
+    return {
+      orgId: isSet(object.orgId)
+        ? globalThis.String(object.orgId)
+        : isSet(object.org_id)
+        ? globalThis.String(object.org_id)
+        : "",
+    };
+  },
+
+  toJSON(message: GetOrgProxyAuthDefaultRequest): unknown {
+    const obj: any = {};
+    if (message.orgId !== "") {
+      obj.orgId = message.orgId;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<GetOrgProxyAuthDefaultRequest>): GetOrgProxyAuthDefaultRequest {
+    return GetOrgProxyAuthDefaultRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<GetOrgProxyAuthDefaultRequest>): GetOrgProxyAuthDefaultRequest {
+    const message = createBaseGetOrgProxyAuthDefaultRequest();
+    message.orgId = object.orgId ?? "";
+    return message;
+  },
+};
+
+function createBaseGetOrgProxyAuthDefaultResponse(): GetOrgProxyAuthDefaultResponse {
+  return { enabled: false };
+}
+
+export const GetOrgProxyAuthDefaultResponse: MessageFns<GetOrgProxyAuthDefaultResponse> = {
+  encode(message: GetOrgProxyAuthDefaultResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.enabled !== false) {
+      writer.uint32(8).bool(message.enabled);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetOrgProxyAuthDefaultResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetOrgProxyAuthDefaultResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.enabled = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetOrgProxyAuthDefaultResponse {
+    return { enabled: isSet(object.enabled) ? globalThis.Boolean(object.enabled) : false };
+  },
+
+  toJSON(message: GetOrgProxyAuthDefaultResponse): unknown {
+    const obj: any = {};
+    if (message.enabled !== false) {
+      obj.enabled = message.enabled;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<GetOrgProxyAuthDefaultResponse>): GetOrgProxyAuthDefaultResponse {
+    return GetOrgProxyAuthDefaultResponse.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<GetOrgProxyAuthDefaultResponse>): GetOrgProxyAuthDefaultResponse {
+    const message = createBaseGetOrgProxyAuthDefaultResponse();
+    message.enabled = object.enabled ?? false;
+    return message;
+  },
+};
+
 function createBaseCreateOrgRequest(): CreateOrgRequest {
   return { name: "" };
 }
@@ -42979,6 +43711,21 @@ export const BoxdApiService = {
       Buffer.from(SetProxyPortResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): SetProxyPortResponse => SetProxyPortResponse.decode(value),
   },
+  /**
+   * Whether a proxy requires a boxd sign-in: "on", "off", or
+   * "inherit" (follow the org default, see SetOrgProxyAuthDefault). Whoever
+   * may manage the machine may set it.
+   */
+  setProxyAuth: {
+    path: "/boxd.api.v1.BoxdApi/SetProxyAuth" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SetProxyAuthRequest): Buffer => Buffer.from(SetProxyAuthRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SetProxyAuthRequest => SetProxyAuthRequest.decode(value),
+    responseSerialize: (value: SetProxyAuthResponse): Buffer =>
+      Buffer.from(SetProxyAuthResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SetProxyAuthResponse => SetProxyAuthResponse.decode(value),
+  },
   uploadFile: {
     path: "/boxd.api.v1.BoxdApi/UploadFile" as const,
     requestStream: false as const,
@@ -43988,6 +44735,38 @@ export const BoxdApiService = {
       GetOrgBotProtectionDefaultResponse.decode(value),
   },
   /**
+   * The org's default proxy sign-in: whether the proxies of the
+   * org's machines that inherit (ProxyInfo.auth_setting "inherit", every
+   * proxy until someone sets its own) require a boxd sign-in. It is not
+   * copied onto proxies: a change reaches every inheriting proxy at once,
+   * and a proxy with its own setting keeps it. Set requires org admin; Get is
+   * readable by any member.
+   */
+  setOrgProxyAuthDefault: {
+    path: "/boxd.api.v1.BoxdApi/SetOrgProxyAuthDefault" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SetOrgProxyAuthDefaultRequest): Buffer =>
+      Buffer.from(SetOrgProxyAuthDefaultRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SetOrgProxyAuthDefaultRequest => SetOrgProxyAuthDefaultRequest.decode(value),
+    responseSerialize: (value: SetOrgProxyAuthDefaultResponse): Buffer =>
+      Buffer.from(SetOrgProxyAuthDefaultResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SetOrgProxyAuthDefaultResponse =>
+      SetOrgProxyAuthDefaultResponse.decode(value),
+  },
+  getOrgProxyAuthDefault: {
+    path: "/boxd.api.v1.BoxdApi/GetOrgProxyAuthDefault" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GetOrgProxyAuthDefaultRequest): Buffer =>
+      Buffer.from(GetOrgProxyAuthDefaultRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GetOrgProxyAuthDefaultRequest => GetOrgProxyAuthDefaultRequest.decode(value),
+    responseSerialize: (value: GetOrgProxyAuthDefaultResponse): Buffer =>
+      Buffer.from(GetOrgProxyAuthDefaultResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GetOrgProxyAuthDefaultResponse =>
+      GetOrgProxyAuthDefaultResponse.decode(value),
+  },
+  /**
    * The org's machine limit (how many machines it may have at once) and
    * asking for a higher one. Get is readable by any member, with a login or
    * an API key issued for the org. Request is the org owner's: with their
@@ -44513,6 +45292,12 @@ export interface BoxdApiServer extends UntypedServiceImplementation {
   createProxy: handleUnaryCall<CreateProxyRequest, CreateProxyResponse>;
   deleteProxy: handleUnaryCall<DeleteProxyRequest, DeleteProxyResponse>;
   setProxyPort: handleUnaryCall<SetProxyPortRequest, SetProxyPortResponse>;
+  /**
+   * Whether a proxy requires a boxd sign-in: "on", "off", or
+   * "inherit" (follow the org default, see SetOrgProxyAuthDefault). Whoever
+   * may manage the machine may set it.
+   */
+  setProxyAuth: handleUnaryCall<SetProxyAuthRequest, SetProxyAuthResponse>;
   uploadFile: handleUnaryCall<UploadFileRequest, UploadFileResponse>;
   /**
    * Streaming upload: lifts the 4 MiB single-message gRPC cap of UploadFile.
@@ -44801,6 +45586,16 @@ export interface BoxdApiServer extends UntypedServiceImplementation {
    */
   setOrgBotProtectionDefault: handleUnaryCall<SetOrgBotProtectionDefaultRequest, SetOrgBotProtectionDefaultResponse>;
   getOrgBotProtectionDefault: handleUnaryCall<GetOrgBotProtectionDefaultRequest, GetOrgBotProtectionDefaultResponse>;
+  /**
+   * The org's default proxy sign-in: whether the proxies of the
+   * org's machines that inherit (ProxyInfo.auth_setting "inherit", every
+   * proxy until someone sets its own) require a boxd sign-in. It is not
+   * copied onto proxies: a change reaches every inheriting proxy at once,
+   * and a proxy with its own setting keeps it. Set requires org admin; Get is
+   * readable by any member.
+   */
+  setOrgProxyAuthDefault: handleUnaryCall<SetOrgProxyAuthDefaultRequest, SetOrgProxyAuthDefaultResponse>;
+  getOrgProxyAuthDefault: handleUnaryCall<GetOrgProxyAuthDefaultRequest, GetOrgProxyAuthDefaultResponse>;
   /**
    * The org's machine limit (how many machines it may have at once) and
    * asking for a higher one. Get is readable by any member, with a login or
@@ -45868,6 +46663,26 @@ export interface BoxdApiClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SetProxyPortResponse) => void,
+  ): ClientUnaryCall;
+  /**
+   * Whether a proxy requires a boxd sign-in: "on", "off", or
+   * "inherit" (follow the org default, see SetOrgProxyAuthDefault). Whoever
+   * may manage the machine may set it.
+   */
+  setProxyAuth(
+    request: SetProxyAuthRequest,
+    callback: (error: ServiceError | null, response: SetProxyAuthResponse) => void,
+  ): ClientUnaryCall;
+  setProxyAuth(
+    request: SetProxyAuthRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SetProxyAuthResponse) => void,
+  ): ClientUnaryCall;
+  setProxyAuth(
+    request: SetProxyAuthRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SetProxyAuthResponse) => void,
   ): ClientUnaryCall;
   uploadFile(
     request: UploadFileRequest,
@@ -47234,6 +48049,44 @@ export interface BoxdApiClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: GetOrgBotProtectionDefaultResponse) => void,
+  ): ClientUnaryCall;
+  /**
+   * The org's default proxy sign-in: whether the proxies of the
+   * org's machines that inherit (ProxyInfo.auth_setting "inherit", every
+   * proxy until someone sets its own) require a boxd sign-in. It is not
+   * copied onto proxies: a change reaches every inheriting proxy at once,
+   * and a proxy with its own setting keeps it. Set requires org admin; Get is
+   * readable by any member.
+   */
+  setOrgProxyAuthDefault(
+    request: SetOrgProxyAuthDefaultRequest,
+    callback: (error: ServiceError | null, response: SetOrgProxyAuthDefaultResponse) => void,
+  ): ClientUnaryCall;
+  setOrgProxyAuthDefault(
+    request: SetOrgProxyAuthDefaultRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SetOrgProxyAuthDefaultResponse) => void,
+  ): ClientUnaryCall;
+  setOrgProxyAuthDefault(
+    request: SetOrgProxyAuthDefaultRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SetOrgProxyAuthDefaultResponse) => void,
+  ): ClientUnaryCall;
+  getOrgProxyAuthDefault(
+    request: GetOrgProxyAuthDefaultRequest,
+    callback: (error: ServiceError | null, response: GetOrgProxyAuthDefaultResponse) => void,
+  ): ClientUnaryCall;
+  getOrgProxyAuthDefault(
+    request: GetOrgProxyAuthDefaultRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GetOrgProxyAuthDefaultResponse) => void,
+  ): ClientUnaryCall;
+  getOrgProxyAuthDefault(
+    request: GetOrgProxyAuthDefaultRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GetOrgProxyAuthDefaultResponse) => void,
   ): ClientUnaryCall;
   /**
    * The org's machine limit (how many machines it may have at once) and

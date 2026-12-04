@@ -37,6 +37,7 @@ import type {
   GetOrgMachineDefaultsResponse,
   GetOrgMachineLimitResponse,
   GetOrgMembersResponse,
+  GetOrgProxyAuthDefaultResponse,
   GetOrgRdpDefaultResponse,
   GetOrgUsageResponse,
   GetVmResponse,
@@ -58,6 +59,7 @@ import type {
   SetOrgBotProtectionDefaultResponse,
   SetOrgRdpDefaultResponse,
   SetOrgSnapshotVersionsKeepResponse,
+  SetProxyAuthResponse,
   SnapshotInfo,
   SetSnapshotCurrentVersionResponse,
   SnapshotVersionInfo,
@@ -902,7 +904,40 @@ export function toExposedPort(p: ExposePortResponse): ExposedPort {
 /** `"locked"` = you pinned the port; `"auto"` = discovered inside the machine. */
 export type ProxyPortMode = "locked" | "auto";
 
-export interface Proxy {
+/**
+ * Whether a proxy requires a boxd sign-in: `"on"`, `"off"`, or `"inherit"`
+ * (follow the org's default, which every proxy starts with).
+ */
+export type ProxyAuthSetting = "on" | "off" | "inherit";
+
+/**
+ * Where a proxy's sign-in comes from: `"proxy"` (its own setting) or `"org"`
+ * (it inherits the org's default).
+ */
+export type ProxyAuthSource = "proxy" | "org";
+
+/** A route's sign-in: as `proxies.list()` reports it, and as `proxies.setAuth` leaves it. */
+export interface ProxyAuth {
+  /**
+   * Whether a visitor must be signed in to boxd, and able to reach the
+   * machine, before this route forwards anything.
+   */
+  auth: boolean;
+  /** The route's own setting. `"inherit"` follows the org's default. */
+  authSetting: ProxyAuthSetting;
+  /** Where `auth` comes from: `"proxy"` (its own setting) or `"org"` (the org's default). */
+  authSource: ProxyAuthSource;
+  /**
+   * Whether the proxy answers a CORS preflight (an OPTIONS with `Origin` and
+   * `Access-Control-Request-Method`) itself, without a sign-in, for a page on
+   * another address of the same machine (`web.<machine>` calling
+   * `api.<machine>`). The preflight never reaches the app. Only matters
+   * while `auth`.
+   */
+  authPreflight: boolean;
+}
+
+export interface Proxy extends ProxyAuth {
   /** `null` for the machine's default proxy. */
   name: string | null;
   /** The machine this route points at — address it without a name lookup. */
@@ -924,21 +959,59 @@ export function toProxy(p: ProxyInfo): Proxy {
     port: p.effectivePort,
     portMode: p.portMode as ProxyPortMode,
     isDefault: p.isDefault,
+    ...toProxySignIn(p),
+    authPreflight: p.authPreflight ?? false,
+  };
+}
+
+/**
+ * A proxy's sign-in, from a `ProxyInfo` or a `CreateProxyResponse`. A server
+ * from before sign-in on proxies sends neither setting: all of its proxies
+ * serve without one, as an inheriting proxy does under an org default that
+ * is off.
+ */
+function toProxySignIn(p: {
+  auth: boolean;
+  authSetting: string;
+  authSource: string;
+}): Omit<ProxyAuth, "authPreflight"> {
+  return {
+    auth: p.auth ?? false,
+    authSetting: (p.authSetting || "inherit") as ProxyAuthSetting,
+    authSource: (p.authSource || "org") as ProxyAuthSource,
+  };
+}
+
+export function toProxyAuth(r: SetProxyAuthResponse): ProxyAuth {
+  return {
+    auth: r.auth,
+    authSetting: r.authSetting as ProxyAuthSetting,
+    authSource: r.authSource as ProxyAuthSource,
+    authPreflight: r.authPreflight,
   };
 }
 
 /**
  * Creating a proxy answers before the route is live, so it confirms only the
- * subdomain and the port it was pointed at. The machine id, the full domain
- * and the resolved port are what `list()` is for.
+ * subdomain, the port it was pointed at and its sign-in. The machine id, the
+ * full domain and the resolved port are what `list()` is for.
  */
 export interface CreatedProxy {
   name: string;
   port: number;
+  /**
+   * Whether a visitor must be signed in to boxd, and able to reach the
+   * machine, before this route forwards anything.
+   */
+  auth: boolean;
+  /** The route's own setting. `"inherit"` follows the org's default. */
+  authSetting: ProxyAuthSetting;
+  /** Where `auth` comes from: `"proxy"` (its own setting) or `"org"` (the org's default). */
+  authSource: ProxyAuthSource;
 }
 
 export function toCreatedProxy(p: CreateProxyResponse): CreatedProxy {
-  return { name: p.name, port: p.port };
+  return { name: p.name, port: p.port, ...toProxySignIn(p) };
 }
 
 // ─── Checkpoints ─────────────────────────────────────────────────────────
@@ -1880,6 +1953,18 @@ export function toOrgBotProtectionDefaultResult(
   };
 }
 
+/**
+ * Whether the proxies of an org's machines require a boxd sign-in when they
+ * inherit (`authSetting: "inherit"`, every proxy until someone sets its own).
+ */
+export interface OrgProxyAuthDefault {
+  enabled: boolean;
+}
+
+export function toOrgProxyAuthDefault(d: GetOrgProxyAuthDefaultResponse): OrgProxyAuthDefault {
+  return { enabled: d.enabled };
+}
+
 export interface CreatedOrg {
   id: string;
   name: string;
@@ -2422,6 +2507,16 @@ export interface MachineConfig {
    * machine. Change it later with `machines.setRdp`.
    */
   rdp?: boolean;
-  proxies?: { name: string; port?: number }[];
+  /**
+   * HTTPS routes to add, `<name>.<machine>.<zone>`. `port` omitted is
+   * detected inside the machine. `auth` sets whether the route requires a
+   * boxd sign-in (see `machines.proxies.setAuth`); omitted is `"inherit"`,
+   * the org's default. On a create from a snapshot that already has the
+   * route, `"on"` or `"off"` replaces the snapshot's setting. A cluster that
+   * doesn't support sign-in yet ignores `auth`, so when a route asks for
+   * `"on"` the create reads the routes back and throws a `BoxdError` if any
+   * came back without it: the machine exists, and those routes are public.
+   */
+  proxies?: { name: string; port?: number; auth?: ProxyAuthSetting }[];
   volumes?: { diskId: string; mountPath: string; readOnly?: boolean }[];
 }

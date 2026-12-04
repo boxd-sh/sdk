@@ -319,6 +319,11 @@ class BoxdApiStub(object):
                 request_serializer=api__pb2.SetProxyPortRequest.SerializeToString,
                 response_deserializer=api__pb2.SetProxyPortResponse.FromString,
                 _registered_method=True)
+        self.SetProxyAuth = channel.unary_unary(
+                '/boxd.api.v1.BoxdApi/SetProxyAuth',
+                request_serializer=api__pb2.SetProxyAuthRequest.SerializeToString,
+                response_deserializer=api__pb2.SetProxyAuthResponse.FromString,
+                _registered_method=True)
         self.UploadFile = channel.unary_unary(
                 '/boxd.api.v1.BoxdApi/UploadFile',
                 request_serializer=api__pb2.UploadFileRequest.SerializeToString,
@@ -713,6 +718,16 @@ class BoxdApiStub(object):
                 '/boxd.api.v1.BoxdApi/GetOrgBotProtectionDefault',
                 request_serializer=api__pb2.GetOrgBotProtectionDefaultRequest.SerializeToString,
                 response_deserializer=api__pb2.GetOrgBotProtectionDefaultResponse.FromString,
+                _registered_method=True)
+        self.SetOrgProxyAuthDefault = channel.unary_unary(
+                '/boxd.api.v1.BoxdApi/SetOrgProxyAuthDefault',
+                request_serializer=api__pb2.SetOrgProxyAuthDefaultRequest.SerializeToString,
+                response_deserializer=api__pb2.SetOrgProxyAuthDefaultResponse.FromString,
+                _registered_method=True)
+        self.GetOrgProxyAuthDefault = channel.unary_unary(
+                '/boxd.api.v1.BoxdApi/GetOrgProxyAuthDefault',
+                request_serializer=api__pb2.GetOrgProxyAuthDefaultRequest.SerializeToString,
+                response_deserializer=api__pb2.GetOrgProxyAuthDefaultResponse.FromString,
                 _registered_method=True)
         self.GetOrgMachineLimit = channel.unary_unary(
                 '/boxd.api.v1.BoxdApi/GetOrgMachineLimit',
@@ -1285,6 +1300,15 @@ class BoxdApiServicer(object):
 
     def SetProxyPort(self, request, context):
         """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetProxyAuth(self, request, context):
+        """Whether a proxy requires a boxd sign-in: "on", "off", or
+        "inherit" (follow the org default, see SetOrgProxyAuthDefault). Whoever
+        may manage the machine may set it.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -1915,6 +1939,24 @@ class BoxdApiServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SetOrgProxyAuthDefault(self, request, context):
+        """The org's default proxy sign-in: whether the proxies of the
+        org's machines that inherit (ProxyInfo.auth_setting "inherit", every
+        proxy until someone sets its own) require a boxd sign-in. It is not
+        copied onto proxies: a change reaches every inheriting proxy at once,
+        and a proxy with its own setting keeps it. Set requires org admin; Get is
+        readable by any member.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetOrgProxyAuthDefault(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetOrgMachineLimit(self, request, context):
         """The org's machine limit (how many machines it may have at once) and
         asking for a higher one. Get is readable by any member, with a login or
@@ -2398,6 +2440,11 @@ def add_BoxdApiServicer_to_server(servicer, server):
                     request_deserializer=api__pb2.SetProxyPortRequest.FromString,
                     response_serializer=api__pb2.SetProxyPortResponse.SerializeToString,
             ),
+            'SetProxyAuth': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetProxyAuth,
+                    request_deserializer=api__pb2.SetProxyAuthRequest.FromString,
+                    response_serializer=api__pb2.SetProxyAuthResponse.SerializeToString,
+            ),
             'UploadFile': grpc.unary_unary_rpc_method_handler(
                     servicer.UploadFile,
                     request_deserializer=api__pb2.UploadFileRequest.FromString,
@@ -2792,6 +2839,16 @@ def add_BoxdApiServicer_to_server(servicer, server):
                     servicer.GetOrgBotProtectionDefault,
                     request_deserializer=api__pb2.GetOrgBotProtectionDefaultRequest.FromString,
                     response_serializer=api__pb2.GetOrgBotProtectionDefaultResponse.SerializeToString,
+            ),
+            'SetOrgProxyAuthDefault': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetOrgProxyAuthDefault,
+                    request_deserializer=api__pb2.SetOrgProxyAuthDefaultRequest.FromString,
+                    response_serializer=api__pb2.SetOrgProxyAuthDefaultResponse.SerializeToString,
+            ),
+            'GetOrgProxyAuthDefault': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetOrgProxyAuthDefault,
+                    request_deserializer=api__pb2.GetOrgProxyAuthDefaultRequest.FromString,
+                    response_serializer=api__pb2.GetOrgProxyAuthDefaultResponse.SerializeToString,
             ),
             'GetOrgMachineLimit': grpc.unary_unary_rpc_method_handler(
                     servicer.GetOrgMachineLimit,
@@ -4448,6 +4505,33 @@ class BoxdApi(object):
             '/boxd.api.v1.BoxdApi/SetProxyPort',
             api__pb2.SetProxyPortRequest.SerializeToString,
             api__pb2.SetProxyPortResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetProxyAuth(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/boxd.api.v1.BoxdApi/SetProxyAuth',
+            api__pb2.SetProxyAuthRequest.SerializeToString,
+            api__pb2.SetProxyAuthResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -6581,6 +6665,60 @@ class BoxdApi(object):
             '/boxd.api.v1.BoxdApi/GetOrgBotProtectionDefault',
             api__pb2.GetOrgBotProtectionDefaultRequest.SerializeToString,
             api__pb2.GetOrgBotProtectionDefaultResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetOrgProxyAuthDefault(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/boxd.api.v1.BoxdApi/SetOrgProxyAuthDefault',
+            api__pb2.SetOrgProxyAuthDefaultRequest.SerializeToString,
+            api__pb2.SetOrgProxyAuthDefaultResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetOrgProxyAuthDefault(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/boxd.api.v1.BoxdApi/GetOrgProxyAuthDefault',
+            api__pb2.GetOrgProxyAuthDefaultRequest.SerializeToString,
+            api__pb2.GetOrgProxyAuthDefaultResponse.FromString,
             options,
             channel_credentials,
             insecure,

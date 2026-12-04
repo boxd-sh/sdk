@@ -42,6 +42,8 @@ from ..models import (
     CreatedProxy,
     ProxyEntry,
     Proxy,
+    ProxyAuth,
+    ProxyAuthSetting,
     MachineSpecUpdate,
     RdpPassword,
     RegionalList,
@@ -562,6 +564,49 @@ def _bot_protection_mode(
     return mode
 
 
+def _created_proxy(
+    msg, name: str, auth: ProxyAuthSetting | None
+) -> CreatedProxy:
+    """The created route, refused when it was asked to require a sign-in the
+    server could not apply: a server from before sign-in on proxies ignores
+    the request's `auth` and answers without an `auth_setting`, and the route
+    it made requires no sign-in. ("off" and "inherit" got what they asked
+    for: such a server's routes are open.)"""
+    if auth == "on" and not msg.auth_setting:
+        raise BoxdError(
+            f"proxy {name!r} was created, but this cluster doesn't support "
+            f"proxy sign-in yet: auth={auth!r} was not applied and the proxy "
+            "requires no sign-in. Delete it (proxies.delete) if it must not be public"
+        )
+    return m.created_proxy(msg)
+
+
+def _signed_in_routes(proxies: Sequence[ProxyEntry] | None) -> list[str]:
+    """The routes a create asked to require a sign-in. Only "on" is checked
+    afterwards: a route a server could not set to "off" or "inherit"
+    requires no sign-in either way."""
+    return [p.name for p in proxies or () if p.auth == "on"]
+
+
+def _require_signed_in(machine: Machine, wanted: list[str], listed: list[Proxy]) -> None:
+    """Refuse a created machine whose routes did not come back requiring the
+    sign-in asked for. A server from before sign-in on proxies ignores
+    `ProxyEntry.auth` and has no echo for it, so the routes are read back."""
+    settings = {p.name or "": p.auth_setting for p in listed}
+    # "@" is the default route, which lists without a name.
+    public = [
+        name for name in wanted if settings.get("" if name == "@" else name) != "on"
+    ]
+    if public:
+        routes = ", ".join(repr(name) for name in public)
+        raise BoxdError(
+            f"machine {machine.name!r} ({machine.id}) was created, but the cluster "
+            f"didn't apply the sign-in asked for its routes {routes}: they are "
+            "public. Delete the machine, or call proxies.set_auth on them, if "
+            "they must not be"
+        )
+
+
 def _spec_patch_doc(
     machine_id: str,
     current: MachineSpec | None,
@@ -805,7 +850,9 @@ class Machines(Namespace):
         # Non-zero only for a machine made from a snapshot, a team's default
         # one included.
         return _with_paused_automations(
-            self._complete(created, delete_after, delete_after_cron, region=region),
+            self._complete(
+                created, delete_after, delete_after_cron, region=region, proxies=proxies
+            ),
             created.paused_automations,
             from_snapshot=True,
         )
@@ -817,17 +864,25 @@ class Machines(Namespace):
         cron: str | None,
         *,
         region: str | None = None,
+        proxies: Sequence[ProxyEntry] | None = None,
     ) -> Machine:
         """The machine a create, restore or fork made: the one it answered
         with (one call in all), or, from a server that predates that, the
-        delete-after timer set and the machine read back here."""
+        delete-after timer set and the machine read back here. When the
+        create asked for a route that requires a sign-in, the routes are read
+        back to check it was applied."""
         answered = _answered_machine(created, seconds, cron)
         if answered is not None:
             machine = m.machine(answered, self._transport.console_origin_for(region))
             self._note_os(machine, region, machine.name)
-            return machine
-        self._apply_delete_after(created.vm_id, seconds, cron, region=region)
-        return self._reread(created, region=region)
+        else:
+            self._apply_delete_after(created.vm_id, seconds, cron, region=region)
+            machine = self._reread(created, region=region)
+        wanted = _signed_in_routes(proxies)
+        if wanted:
+            listed = self.proxies.list(machine.id, region=region)
+            _require_signed_in(machine, wanted, listed)
+        return machine
 
     def _reread(self, created, *, region: str | None = None) -> Machine:
         """Fill in the fields the create/fork response does not carry.
@@ -1228,7 +1283,9 @@ class Machines(Namespace):
         req.set_create_delete_after(request, delete_after, delete_after_cron)
         resp = self._transport.call("ForkVm", request, region=region)
         return _with_paused_automations(
-            self._complete(resp, delete_after, delete_after_cron, region=region),
+            self._complete(
+                resp, delete_after, delete_after_cron, region=region, proxies=proxies
+            ),
             resp.paused_automations,
         )
 
@@ -1807,7 +1864,13 @@ class Proxies(Namespace):
     """
 
     def create(
-        self, machine_name: str, name: str, port: int, *, region: str | None = None
+        self,
+        machine_name: str,
+        name: str,
+        port: int,
+        *,
+        auth: ProxyAuthSetting | None = None,
+        region: str | None = None,
     ) -> CreatedProxy:
         """Add the route `<name>.<machine>.<zone>`, pointed at `port` inside it.
 
@@ -1815,13 +1878,26 @@ class Proxies(Namespace):
         starting or ending with one. It cannot be empty — every machine already
         has its default route, and this call only ever adds a named one beside
         it.
+
+        `auth` sets whether the route requires a boxd sign-in from the start,
+        see :meth:`set_auth`. Omitted, it is ``"inherit"``: the org's default.
+        A cluster that doesn't support sign-in yet creates the route without
+        one; an `auth` of ``"on"`` or ``"off"`` then raises
+        :class:`BoxdError`, after the route was created.
         """
-        return m.created_proxy(
+        return _created_proxy(
             self._transport.call(
                 "CreateProxy",
-                api_pb2.CreateProxyRequest(name=name, vm=machine_name, port=port),
+                api_pb2.CreateProxyRequest(
+                    name=name,
+                    vm=machine_name,
+                    port=port,
+                    auth="" if auth is None else req.proxy_auth(auth),
+                ),
                 region=region,
-            )
+            ),
+            name,
+            auth,
         )
 
     def list(self, machine_name: str, *, region: str | None = None) -> list[Proxy]:
@@ -1873,6 +1949,52 @@ class Proxies(Namespace):
                 name=name or "", vm=machine_name, port=str(port)
             ),
             region=region,
+        )
+
+    def set_auth(
+        self,
+        machine_name: str,
+        auth: ProxyAuthSetting | None = None,
+        *,
+        name: str | None = None,
+        allow_preflight: bool | None = None,
+        region: str | None = None,
+    ) -> ProxyAuth:
+        """Choose whether a route requires a boxd sign-in: a visitor has to be
+        signed in to boxd, and able to reach the machine, before the route
+        forwards anything.
+
+        ``"on"`` requires one and ``"off"`` doesn't. ``"inherit"``, where
+        every route starts, follows the org's default
+        (``orgs.get_proxy_auth_default``), so a change to the default reaches
+        the route at once. A browser without a sign-in is sent to sign in;
+        a script or an agent can send ``Authorization: Bearer`` with a member
+        API key or a machine token instead, and any other request gets a 401.
+        A request that gets through carries ``X-Boxd-User-Id`` and, when the
+        account has one, ``X-Boxd-User-Email``.
+
+        ``allow_preflight=True`` makes the proxy answer a CORS preflight (an
+        OPTIONS with ``Origin`` and ``Access-Control-Request-Method``) itself,
+        without a sign-in, for a page on another address of the same machine
+        (``web.<machine>`` calling ``api.<machine>``). The preflight never
+        reaches the app. It is off until set, and has no org default.
+
+        Pass `auth`, `allow_preflight`, or both; what is left out stays as it
+        is. Omit `name` to address the machine's default route, which also
+        answers on ``www.<machine>``. Returns the route's sign-in as it now
+        resolves.
+        """
+        return m.proxy_auth(
+            self._transport.call(
+                "SetProxyAuth",
+                req.set_proxy_auth(
+                    machine=machine_name,
+                    name=name,
+                    auth=auth,
+                    allow_preflight=allow_preflight,
+                ),
+                region=region,
+            )
         )
 
 
@@ -2172,7 +2294,7 @@ class AsyncMachines(Namespace):
         created = await self._transport.call(method, request, region=region)
         return _with_paused_automations(
             await self._complete(
-                created, delete_after, delete_after_cron, region=region
+                created, delete_after, delete_after_cron, region=region, proxies=proxies
             ),
             created.paused_automations,
             from_snapshot=True,
@@ -2185,15 +2307,21 @@ class AsyncMachines(Namespace):
         cron: str | None,
         *,
         region: str | None = None,
+        proxies: Sequence[ProxyEntry] | None = None,
     ) -> Machine:
         """See :meth:`Machines._complete`."""
         answered = _answered_machine(created, seconds, cron)
         if answered is not None:
             machine = m.machine(answered, self._transport.console_origin_for(region))
             self._note_os(machine, region, machine.name)
-            return machine
-        await self._apply_delete_after(created.vm_id, seconds, cron, region=region)
-        return await self._reread(created, region=region)
+        else:
+            await self._apply_delete_after(created.vm_id, seconds, cron, region=region)
+            machine = await self._reread(created, region=region)
+        wanted = _signed_in_routes(proxies)
+        if wanted:
+            listed = await self.proxies.list(machine.id, region=region)
+            _require_signed_in(machine, wanted, listed)
+        return machine
 
     async def _reread(self, created, *, region: str | None = None) -> Machine:
         """Fill in the fields the create/fork response does not carry."""
@@ -2548,7 +2676,9 @@ class AsyncMachines(Namespace):
         req.set_create_delete_after(request, delete_after, delete_after_cron)
         resp = await self._transport.call("ForkVm", request, region=region)
         return _with_paused_automations(
-            await self._complete(resp, delete_after, delete_after_cron, region=region),
+            await self._complete(
+                resp, delete_after, delete_after_cron, region=region, proxies=proxies
+            ),
             resp.paused_automations,
         )
 
@@ -3086,7 +3216,13 @@ class AsyncProxies(Namespace):
     """Async twin of :class:`Proxies`."""
 
     async def create(
-        self, machine_name: str, name: str, port: int, *, region: str | None = None
+        self,
+        machine_name: str,
+        name: str,
+        port: int,
+        *,
+        auth: ProxyAuthSetting | None = None,
+        region: str | None = None,
     ) -> CreatedProxy:
         """Add the route `<name>.<machine>.<zone>`, pointed at `port` inside it.
 
@@ -3094,13 +3230,26 @@ class AsyncProxies(Namespace):
         starting or ending with one. It cannot be empty — every machine already
         has its default route, and this call only ever adds a named one beside
         it.
+
+        `auth` sets whether the route requires a boxd sign-in from the start,
+        see :meth:`set_auth`. Omitted, it is ``"inherit"``: the org's default.
+        A cluster that doesn't support sign-in yet creates the route without
+        one; an `auth` of ``"on"`` or ``"off"`` then raises
+        :class:`BoxdError`, after the route was created.
         """
-        return m.created_proxy(
+        return _created_proxy(
             await self._transport.call(
                 "CreateProxy",
-                api_pb2.CreateProxyRequest(name=name, vm=machine_name, port=port),
+                api_pb2.CreateProxyRequest(
+                    name=name,
+                    vm=machine_name,
+                    port=port,
+                    auth="" if auth is None else req.proxy_auth(auth),
+                ),
                 region=region,
-            )
+            ),
+            name,
+            auth,
         )
 
     async def list(
@@ -3154,6 +3303,52 @@ class AsyncProxies(Namespace):
                 name=name or "", vm=machine_name, port=str(port)
             ),
             region=region,
+        )
+
+    async def set_auth(
+        self,
+        machine_name: str,
+        auth: ProxyAuthSetting | None = None,
+        *,
+        name: str | None = None,
+        allow_preflight: bool | None = None,
+        region: str | None = None,
+    ) -> ProxyAuth:
+        """Choose whether a route requires a boxd sign-in: a visitor has to be
+        signed in to boxd, and able to reach the machine, before the route
+        forwards anything.
+
+        ``"on"`` requires one and ``"off"`` doesn't. ``"inherit"``, where
+        every route starts, follows the org's default
+        (``orgs.get_proxy_auth_default``), so a change to the default reaches
+        the route at once. A browser without a sign-in is sent to sign in;
+        a script or an agent can send ``Authorization: Bearer`` with a member
+        API key or a machine token instead, and any other request gets a 401.
+        A request that gets through carries ``X-Boxd-User-Id`` and, when the
+        account has one, ``X-Boxd-User-Email``.
+
+        ``allow_preflight=True`` makes the proxy answer a CORS preflight (an
+        OPTIONS with ``Origin`` and ``Access-Control-Request-Method``) itself,
+        without a sign-in, for a page on another address of the same machine
+        (``web.<machine>`` calling ``api.<machine>``). The preflight never
+        reaches the app. It is off until set, and has no org default.
+
+        Pass `auth`, `allow_preflight`, or both; what is left out stays as it
+        is. Omit `name` to address the machine's default route, which also
+        answers on ``www.<machine>``. Returns the route's sign-in as it now
+        resolves.
+        """
+        return m.proxy_auth(
+            await self._transport.call(
+                "SetProxyAuth",
+                req.set_proxy_auth(
+                    machine=machine_name,
+                    name=name,
+                    auth=auth,
+                    allow_preflight=allow_preflight,
+                ),
+                region=region,
+            )
         )
 
 

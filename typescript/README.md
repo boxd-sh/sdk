@@ -1244,6 +1244,55 @@ port is picked up on its own within a few seconds — no action needed. If your
 app doesn't listen on one of those ports, or you don't want to wait out the
 detection window, call `setPort` with the port explicitly instead of `"auto"`.
 
+A route can require a boxd sign-in: a visitor has to be signed in to boxd, and
+able to reach the machine (its owner, or any member of its org when the machine
+is shared), before the route forwards anything. A browser is sent to sign in,
+and the sign-in holds for that one address: another route, or another machine,
+asks again. A script or an agent sends `Authorization: Bearer <credential>`
+instead, with a member API key or a machine token that names the machine; it
+acts as that key's user, under the same rule. An org API key is refused
+(`401`), and someone who can't reach the machine gets a `403`. The proxy
+removes a boxd credential before forwarding; any other `Authorization` reaches
+your app as sent. Any other request without a sign-in gets a `401`. A request that gets
+through carries `X-Boxd-User-Id`, and `X-Boxd-User-Email` when the account has
+one; the proxy drops any copy a client sends, so your app can trust them.
+
+```typescript
+const admin = await boxd.machines.proxies.create(machine.name, "admin", 8080, { auth: "on" });
+admin.auth; admin.authSetting; admin.authSource;   // as list() reports them
+const a = await boxd.machines.proxies.setAuth(machine.name, "on", { name: "api" }); // "on" | "off" | "inherit"
+a.auth; a.authSetting; a.authSource; a.authPreflight;
+await boxd.machines.proxies.setAuth(machine.name, { name: "api", allowPreflight: true });
+routes[0].auth;          // boolean — does a visitor have to sign in
+routes[0].authSetting;   // "on" | "off" | "inherit" (follow the org's default)
+routes[0].authSource;    // "proxy" (its own setting) | "org" (the org's default)
+routes[0].authPreflight; // boolean — the proxy answers CORS preflights itself
+await boxd.machines.create({ config: { proxies: [{ name: "admin", port: 8080, auth: "on" }] } });
+await boxd.orgs.setProxyAuthDefault("acme", { enabled: true });  // org admins
+(await boxd.orgs.getProxyAuthDefault("acme")).enabled;           // any member
+```
+
+Every route starts at `"inherit"`. The org's default isn't copied onto routes:
+changing it reaches every route that inherits it at once, and a route with its
+own setting keeps it. Omit `name` in `setAuth` for the default route, which
+also answers on `www.<machine>`.
+
+`allowPreflight: true` makes the proxy answer a CORS preflight (an `OPTIONS`
+with `Origin` and `Access-Control-Request-Method`) itself, without a sign-in,
+for a page on another address of the same machine, such as `web.<machine>`
+calling `api.<machine>`. The preflight never reaches your app, and one from
+any other origin isn't let through. It is off until set, per route, with no
+org default. `setAuth` changes what you pass (`auth`, `allowPreflight` or
+both) and leaves the rest.
+
+On a cluster that doesn't support sign-in yet, `proxies.create` with
+`auth: "on"` or `"off"` throws a `BoxdError` after making the route, which then
+requires no sign-in. Such a cluster also ignores a `config.proxies` entry's
+`auth`, so when one asks for `"on"`, `machines.create` and `machines.fork` read
+the routes back and throw a `BoxdError` if the sign-in wasn't applied. The
+machine exists then, and those routes are public: delete it, or call `setAuth`
+on them.
+
 ```typescript
 // Checkpoints — restore a machine in place.
 const cp = await boxd.machines.checkpoints.create(id, "before-upgrade");

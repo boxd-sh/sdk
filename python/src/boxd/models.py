@@ -29,12 +29,29 @@ class VolumeMount(BaseModel):
     read_only: bool = False
 
 
+ProxyAuthSetting = Literal["on", "off", "inherit"]
+"""Whether a proxy requires a boxd sign-in: "on", "off", or "inherit" (follow
+the org's default, which every proxy starts with)."""
+
+ProxyAuthSource = Literal["proxy", "org"]
+"""Where a proxy's sign-in comes from: "proxy" (its own setting) or "org"
+(it inherits the org's default)."""
+
+
 class ProxyEntry(BaseModel):
     """An HTTP proxy subdomain to set up at create time."""
 
     name: str
     port: int = 0
     """0 = auto-detect."""
+    auth: ProxyAuthSetting | None = None
+    """Whether the route requires a boxd sign-in, see ``proxies.set_auth``.
+    None is ``"inherit"``: the org's default. On a create from a snapshot
+    that already has this route, ``"on"`` or ``"off"`` replaces the
+    snapshot's setting. A cluster that doesn't support sign-in yet ignores
+    it, so when a route asks for ``"on"`` the create reads the routes back
+    and raises :class:`BoxdError` if any came back without it: the machine
+    exists, and those routes are public."""
 
 
 # ── Machines ─────────────────────────────────────────────────────────
@@ -488,15 +505,54 @@ class Proxy(BaseModel):
     """The port traffic is actually forwarded to. Always concrete."""
     port_mode: ProxyPortMode | str
     is_default: bool
+    auth: bool = False
+    """Whether a visitor must be signed in to boxd, and able to reach the
+    machine, before this route forwards anything."""
+    auth_setting: ProxyAuthSetting | str = "inherit"
+    """The route's own setting. "inherit" follows the org's default."""
+    auth_source: ProxyAuthSource | str = "org"
+    """Where ``auth`` comes from: "proxy" (its own setting) or "org" (the
+    org's default)."""
+    auth_preflight: bool = False
+    """Whether the proxy answers a CORS preflight (an OPTIONS with ``Origin``
+    and ``Access-Control-Request-Method``) itself, without a sign-in, for a
+    page on another address of the same machine (``web.<machine>`` calling
+    ``api.<machine>``). The preflight never reaches the app. Only matters
+    while ``auth``."""
+
+
+class ProxyAuth(BaseModel):
+    """A route's sign-in as it resolves after ``proxies.set_auth``: the same
+    three fields ``proxies.list()`` reports on each route."""
+
+    auth: bool
+    """Whether a visitor must be signed in to boxd, and able to reach the
+    machine, before this route forwards anything."""
+    auth_setting: ProxyAuthSetting | str
+    """The route's own setting. "inherit" follows the org's default."""
+    auth_source: ProxyAuthSource | str
+    """Where ``auth`` comes from: "proxy" (its own setting) or "org" (the
+    org's default)."""
+    auth_preflight: bool = False
+    """Whether the proxy answers CORS preflights from the machine's other
+    addresses itself, without a sign-in. Only matters while ``auth``."""
 
 
 class CreatedProxy(BaseModel):
     """Creating a proxy answers before the route is live, so it confirms only
-    the subdomain and the port it was pointed at. The machine id, the full
-    domain and the resolved port are what `list()` is for."""
+    the subdomain, the port it was pointed at and its sign-in. The machine id,
+    the full domain and the resolved port are what `list()` is for."""
 
     name: str
     port: int
+    auth: bool = False
+    """Whether a visitor must be signed in to boxd, and able to reach the
+    machine, before this route forwards anything."""
+    auth_setting: ProxyAuthSetting | str = "inherit"
+    """The route's own setting. "inherit" follows the org's default."""
+    auth_source: ProxyAuthSource | str = "org"
+    """Where ``auth`` comes from: "proxy" (its own setting) or "org" (the
+    org's default)."""
 
 
 class Checkpoint(BaseModel):
@@ -1479,6 +1535,14 @@ class OrgBotProtectionDefaultResult(BaseModel):
     """Other members' private machines, left as they were."""
 
 
+class OrgProxyAuthDefault(BaseModel):
+    """Whether the proxies of an org's machines require a boxd sign-in when
+    they inherit (``auth_setting == "inherit"``, every proxy until someone
+    sets its own)."""
+
+    enabled: bool
+
+
 class CreatedOrg(BaseModel):
     id: str
     name: str
@@ -1896,11 +1960,15 @@ __all__ = [
     "Org",
     "OrgBotProtectionDefault",
     "OrgDomain",
+    "OrgProxyAuthDefault",
     "OrgRdpDefault",
     "OrgRdpDefaultResult",
     "OrgRef",
     "PauseResult",
     "Proxy",
+    "ProxyAuth",
+    "ProxyAuthSetting",
+    "ProxyAuthSource",
     "ProxyEntry",
     "ProxyPortMode",
     "RdpPassword",

@@ -19,6 +19,7 @@ import {
   toOrgMachineDefaults,
   toOrgMachineLimit,
   toOrgMembers,
+  toOrgProxyAuthDefault,
   toOrgRdpDefault,
   toOrgRdpDefaultResult,
   toOrgSnapshotVersionsKeep,
@@ -41,6 +42,7 @@ import {
   type OrgMachineDefaults,
   type OrgMachineLimit,
   type OrgMembers,
+  type OrgProxyAuthDefault,
   type OrgRdpDefault,
   type OrgRdpDefaultResult,
   type OrgSnapshotVersionsKeep,
@@ -128,6 +130,15 @@ export interface OrgRdpDefaultParams {
    * machines and snapshots you can manage.
    */
   newMachinesOnly?: boolean;
+}
+
+/**
+ * `enabled` is required: leaving it out would send `false` and turn the
+ * default off, so `setProxyAuthDefault` refuses it instead.
+ */
+export interface OrgProxyAuthDefaultParams {
+  /** Whether the org's proxies that inherit require a boxd sign-in. */
+  enabled: boolean;
 }
 
 /** Which org's usage, and over what window. */
@@ -606,6 +617,35 @@ export class Orgs {
       mode: "",
       newMachinesOnly: false,
     });
+  }
+
+  /**
+   * Set whether the proxies of the org's machines require a boxd sign-in,
+   * unless a proxy has a setting of its own. Requires org admin.
+   *
+   * Every proxy follows this default until someone sets its own (see
+   * `machines.proxies.setAuth`). It is not copied onto proxies: a change
+   * reaches every proxy that inherits it at once, and a proxy with its own
+   * setting keeps it. It starts off.
+   *
+   * `org` defaults to your home org.
+   */
+  async setProxyAuthDefault(org = "", params: OrgProxyAuthDefaultParams): Promise<void> {
+    if (typeof params?.enabled !== "boolean") {
+      throw new BoxdError("setProxyAuthDefault needs enabled: true or false");
+    }
+    await this.transport.unary(BoxdApiDefinition.methods.setOrgProxyAuthDefault, {
+      orgId: org,
+      enabled: params.enabled,
+    });
+  }
+
+  /** Whether the org's proxies that inherit require a boxd sign-in. Readable by any member. */
+  async getProxyAuthDefault(org = ""): Promise<OrgProxyAuthDefault> {
+    const resp = await this.transport.unary(BoxdApiDefinition.methods.getOrgProxyAuthDefault, {
+      orgId: org,
+    });
+    return toOrgProxyAuthDefault(resp);
   }
 
   /**

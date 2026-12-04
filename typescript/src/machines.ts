@@ -49,7 +49,7 @@ import { MachineComputer } from "./computer.js";
 import { MachineFiles } from "./files.js";
 import { MachineFs } from "./fs.js";
 import { MachinePorts } from "./ports.js";
-import { MachineProxies } from "./proxies.js";
+import { checkProxyAuth, MachineProxies } from "./proxies.js";
 import { MachineRdpNamespace } from "./rdp.js";
 import type {
   CreateVmFromSnapshotRequest,
@@ -622,7 +622,12 @@ function toVmConfig(config: MachineConfig | undefined): VmConfig | undefined {
       ssh: config.ssh,
       // The same for RDP: unset gives a new Windows machine its org's default.
       rdp: config.rdp,
-      proxies: (config.proxies ?? []).map((p) => ({ name: p.name, port: p.port ?? 0 })),
+      proxies: (config.proxies ?? []).map((p) => ({
+        name: p.name,
+        port: p.port ?? 0,
+        // Unset is "inherit" (""): the org's default.
+        auth: p.auth === undefined ? "" : checkProxyAuth(p.auth),
+      })),
     };
   }
   return vm;
@@ -1786,6 +1791,41 @@ export class Machines {
    * actually succeeded.
    */
   async #complete(
+    resp: CreateVmResponse | ForkVmResponse,
+    params: DeleteAfterParams & RegionOption & { config?: MachineConfig },
+  ): Promise<Machine> {
+    const machine = await this.#completed(resp, params);
+    await this.#requireSignedInRoutes(machine, params);
+    return machine;
+  }
+
+  /**
+   * Refuse a created machine whose routes did not come back requiring the
+   * sign-in asked for. A server from before sign-in on proxies ignores a
+   * route's `auth` and has no echo for it, so the routes are read back. Only
+   * `"on"` is checked: a route a server could not set to `"off"` or
+   * `"inherit"` requires no sign-in either way.
+   */
+  async #requireSignedInRoutes(
+    machine: Machine,
+    params: RegionOption & { config?: MachineConfig },
+  ): Promise<void> {
+    const wanted = (params.config?.proxies ?? []).filter((p) => p.auth === "on").map((p) => p.name);
+    if (wanted.length === 0) return;
+    const listed = await this.proxies.list(machine.id, { region: params.region });
+    const settings = new Map(listed.map((p) => [p.name ?? "", p.authSetting as string]));
+    // "@" is the default route, which lists without a name.
+    const exposed = wanted.filter((name) => settings.get(name === "@" ? "" : name) !== "on");
+    if (exposed.length > 0) {
+      throw new BoxdError(
+        `machine ${JSON.stringify(machine.name)} (${machine.id}) was created, but the cluster ` +
+          `didn't apply the sign-in asked for its routes ${exposed.map((n) => JSON.stringify(n)).join(", ")}: ` +
+          "they are public. Delete the machine, or call machines.proxies.setAuth on them, if they must not be",
+      );
+    }
+  }
+
+  async #completed(
     resp: CreateVmResponse | ForkVmResponse,
     params: DeleteAfterParams & RegionOption,
   ): Promise<Machine> {

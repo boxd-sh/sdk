@@ -101,6 +101,13 @@ def test_ssh_left_unset_when_only_proxies_are_given():
     assert not _vm_config_on_the_wire(config).network.HasField("ssh")
     assert config.network.proxies[0].name == "web"
     assert config.network.proxies[0].port == 3000
+    # No `auth` is "inherit" (""): the org's default.
+    assert config.network.proxies[0].auth == ""
+
+
+def test_a_create_time_proxy_carries_its_sign_in():
+    config = req.vm_config(proxies=[ProxyEntry(name="admin", port=8080, auth="on")])
+    assert _vm_config_on_the_wire(config).network.proxies[0].auth == "on"
 
 
 def test_ssh_left_unset_when_not_given():

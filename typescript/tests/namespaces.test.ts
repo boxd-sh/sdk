@@ -27,6 +27,7 @@ import {
   SetOrgIdleIgnoreOutboundDefaultRequest,
   SetOrgRdpDefaultRequest,
   SetOrgSnapshotVersionsKeepRequest,
+  SetProxyAuthRequest,
   type MessageFns,
 } from "../src/_generated/definitions.js";
 import { nodePlatform } from "../src/_platformNode.js";
@@ -195,6 +196,24 @@ const chunk = (fields: Record<string, unknown>) => ({
 });
 
 const enc = (s: string) => new TextEncoder().encode(s);
+
+/** A `ListProxies` answer: each route's `authSetting` ("" = not sent). */
+function routes(settings: Record<string, string>): Record<string, unknown> {
+  return {
+    proxies: Object.entries(settings).map(([name, authSetting]) => ({
+      name,
+      vmId: "vm-1",
+      vmName: "a",
+      domain: `${name}.a.boxd.sh`,
+      isDefault: false,
+      portMode: "locked",
+      effectivePort: 8080,
+      auth: authSetting === "on",
+      authSetting,
+      authSource: authSetting ? "proxy" : "",
+    })),
+  };
+}
 
 /**
  * What the server decodes from a recorded request: both transports send
@@ -682,6 +701,105 @@ describe("machines", () => {
     expect((await machines.get("alpha")).idleIgnoreOutbound).toBe(false);
   });
 
+  it("create, fork and create(fromSnapshot) carry a proxy's auth", async () => {
+    const t = new FakeTransport([
+      { vmId: "vm-a", name: "a" }, aVm("a"), routes({ admin: "on", web: "inherit" }),
+      { vmId: "vm-b", name: "b" }, aVm("b"),
+      { vmId: "vm-c", name: "c" }, aVm("c"),
+    ]);
+    const machines = new Machines(asTransport(t));
+    await machines.create({
+      name: "a",
+      config: { proxies: [{ name: "admin", port: 8080, auth: "on" }, { name: "web", port: 3000 }] },
+    });
+    await machines.fork("alpha", { name: "b", config: { proxies: [{ name: "admin", auth: "off" }] } });
+    await machines.create({ name: "c", fromSnapshot: "base", config: { proxies: [{ name: "admin", auth: "inherit" }] } });
+    const sent = t.calls.filter((c) => c.method !== "GetVm" && c.method !== "ListProxies");
+    expect(sent.map((c) => c.method)).toEqual(["CreateVm", "ForkVm", "CreateVmFromSnapshot"]);
+    const proxiesOf = (c: (typeof sent)[number]) =>
+      (c.req.config as { network: { proxies: { name: string; auth: string }[] } }).network.proxies.map((p) => [
+        p.name,
+        p.auth,
+      ]);
+    // Unset is "inherit" (""): the org's default.
+    expect(proxiesOf(sent[0]!)).toEqual([
+      ["admin", "on"],
+      ["web", ""],
+    ]);
+    expect(proxiesOf(sent[1]!)).toEqual([["admin", "off"]]);
+    expect(proxiesOf(sent[2]!)).toEqual([["admin", "inherit"]]);
+    expect(onTheWire(CreateVmRequest, sent[0]!.req).config?.network?.proxies[0]?.auth).toBe("on");
+  });
+
+  it("a create that asks for a sign-in reads the routes back", async () => {
+    // Applied: one ListProxies, on the machine in the create's region.
+    const t = new FakeTransport([{ vmId: "vm-1", name: "a" }, aVm("a"), routes({ admin: "on", web: "inherit" })]);
+    const machine = await new Machines(asTransport(t)).create({
+      name: "a",
+      region: "nyc",
+      config: { proxies: [{ name: "admin", auth: "on" }, { name: "web" }] },
+    });
+    expect(machine.name).toBe("a");
+    expect(t.calls.map((c) => c.method)).toEqual(["CreateVm", "GetVm", "ListProxies"]);
+    expect(t.calls[2]!.req.vm).toBe("vm-1");
+    expect(t.calls.map((c) => c.opts?.region)).toEqual(["nyc", "nyc", "nyc"]);
+  });
+
+  it("a create whose sign-in was not applied says the routes are public", async () => {
+    // A server from before sign-in on proxies ignores a route's `auth` and
+    // lists the routes without a setting; a route may be missing altogether.
+    const t = new FakeTransport([{ vmId: "vm-1", name: "a" }, aVm("a"), routes({ admin: "", web: "" })]);
+    const err = await new Machines(asTransport(t))
+      .create({
+        name: "a",
+        config: { proxies: [{ name: "admin", auth: "on" }, { name: "web" }, { name: "api", auth: "on" }] },
+      })
+      .then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(BoxdError);
+    expect(err).not.toBeInstanceOf(APIStatusError);
+    const message = (err as Error).message;
+    expect(message).toContain(`machine "a" (vm-1) was created`);
+    expect(message).toContain(`routes "admin", "api": they are public`);
+    expect(message).not.toContain(`"web"`);
+
+    // The same after a fork and a restore.
+    const forked = new FakeTransport([{ vmId: "vm-1", name: "b" }, aVm("b"), routes({ admin: "" })]);
+    await expect(
+      new Machines(asTransport(forked)).fork("alpha", { name: "b", config: { proxies: [{ name: "admin", auth: "on" }] } }),
+    ).rejects.toThrow(/didn't apply the sign-in/);
+    const restored = new FakeTransport([{ vmId: "vm-1", name: "c" }, aVm("c"), routes({ admin: "" })]);
+    await expect(
+      new Machines(asTransport(restored)).create({
+        name: "c",
+        fromSnapshot: "base",
+        config: { proxies: [{ name: "admin", auth: "on" }] },
+      }),
+    ).rejects.toThrow(/didn't apply the sign-in/);
+    expect(forked.calls.at(-1)!.method).toBe("ListProxies");
+    expect(restored.calls.at(-1)!.method).toBe("ListProxies");
+  });
+
+  it("a create that asks for no sign-in reads nothing back", async () => {
+    const t = new FakeTransport([
+      { vmId: "vm-a", name: "a" }, aVm("a"),
+      { vmId: "vm-b", name: "b" }, aVm("b"),
+      { vmId: "vm-c", name: "c" }, aVm("c"),
+    ]);
+    const machines = new Machines(asTransport(t));
+    await machines.create({ name: "a", config: { proxies: [{ name: "admin", auth: "off" }, { name: "web" }] } });
+    await machines.fork("alpha", { name: "b", config: { proxies: [{ name: "admin", auth: "inherit" }] } });
+    await machines.create({ name: "c" });
+    expect(t.calls.map((c) => c.method)).not.toContain("ListProxies");
+  });
+
+  it("create refuses an unknown proxy auth before the wire", async () => {
+    const t = new FakeTransport([]);
+    await expect(
+      new Machines(asTransport(t)).create({ name: "a", config: { proxies: [{ name: "admin", auth: "yes" as never }] } }),
+    ).rejects.toThrow(/"on", "off" or "inherit"/);
+    expect(t.calls).toEqual([]);
+  });
+
   it("create sends ssh only when asked, and false as false", async () => {
     // `optional` on the wire: unset gives a new machine SSH, so a defaulted
     // true must never go out, not even next to proxies.
@@ -1052,12 +1170,15 @@ describe("machines.ports", () => {
 });
 
 describe("machines.proxies", () => {
-  it("create confirms the subdomain and the port it points at", async () => {
-    const t = new FakeTransport([{ name: "web", port: 3000 }]);
+  it("create confirms the subdomain, the port it points at and its sign-in", async () => {
+    const t = new FakeTransport([
+      { name: "web", vmName: "alpha", domain: "web.alpha.boxd.sh", port: 3000, auth: false, authSetting: "inherit", authSource: "org" },
+    ]);
     const created = await new Machines(asTransport(t)).proxies.create("alpha", "web", 3000);
-    expect(t.calls[0]!.req).toEqual({ name: "web", vm: "alpha", vmName: "", port: 3000 });
+    // `auth: ""` is "inherit" on the wire: the org's default.
+    expect(t.calls[0]!.req).toEqual({ name: "web", vm: "alpha", vmName: "", port: 3000, auth: "" });
     // Nothing else: the create answer is not a route description.
-    expect(created).toEqual({ name: "web", port: 3000 });
+    expect(created).toEqual({ name: "web", port: 3000, auth: false, authSetting: "inherit", authSource: "org" });
   });
 
   it("addresses the machine by id or name, never the deprecated field", async () => {
@@ -1115,6 +1236,93 @@ describe("machines.proxies", () => {
     expect(t.calls[0]!.req.port).toBe("auto");
     // No name = the machine's default route, the only one auto works on.
     expect(t.calls[0]!.req.name).toBe("");
+  });
+
+  it("create sends auth when asked and echoes the sign-in", async () => {
+    const t = new FakeTransport([{ name: "admin", port: 8080, auth: true, authSetting: "on", authSource: "proxy" }]);
+    const created = await new Machines(asTransport(t)).proxies.create("alpha", "admin", 8080, { auth: "on" });
+    expect(t.calls[0]!.req).toEqual({ name: "admin", vm: "alpha", vmName: "", port: 8080, auth: "on" });
+    expect(created).toEqual({ name: "admin", port: 8080, auth: true, authSetting: "on", authSource: "proxy" });
+  });
+
+  it("create says when the cluster could not apply auth", async () => {
+    // A server from before sign-in on proxies ignores `auth` and answers
+    // without an `authSetting`: the route it made requires no sign-in.
+    for (const asked of ["on"] as const) {
+      const t = new FakeTransport([{ name: "admin", port: 8080, auth: false, authSetting: "", authSource: "" }]);
+      const err = await new Machines(asTransport(t)).proxies
+        .create("alpha", "admin", 8080, { auth: asked })
+        .then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(BoxdError);
+      expect(err).not.toBeInstanceOf(APIStatusError);
+      expect((err as Error).message).toContain(`"admin" was created`);
+      expect((err as Error).message).toContain(`auth "${asked}" was not applied`);
+      // The route was created: the call went out once.
+      expect(t.calls.map((c) => c.method)).toEqual(["CreateProxy"]);
+    }
+
+    // Nothing was asked that it could not do: such a server's route is open,
+    // which is what "off" asks for and what inheriting the (off) org default
+    // gives.
+    for (const opts of [{}, { auth: "inherit" as const }, { auth: "off" as const }]) {
+      const t = new FakeTransport([{ name: "web", port: 3000, auth: false, authSetting: "", authSource: "" }]);
+      const created = await new Machines(asTransport(t)).proxies.create("alpha", "web", 3000, opts);
+      expect(created).toEqual({ name: "web", port: 3000, auth: false, authSetting: "inherit", authSource: "org" });
+    }
+  });
+
+  it("setAuth addresses the route and reports how it now resolves", async () => {
+    const t = new FakeTransport([
+      { auth: true, authSetting: "on", authSource: "proxy" },
+      { auth: false, authSetting: "inherit", authSource: "org" },
+    ]);
+    const proxies = new Machines(asTransport(t)).proxies;
+    expect(await proxies.setAuth("alpha", "on", { name: "api" })).toEqual({
+      auth: true,
+      authSetting: "on",
+      authSource: "proxy",
+    });
+    expect(t.calls[0]!.method).toBe("SetProxyAuth");
+    expect(t.calls[0]!.req).toEqual({ vm: "alpha", name: "api", auth: "on" });
+    // No name = the machine's default route.
+    const inherited = await proxies.setAuth("vm-0f3a91", "inherit");
+    expect(t.calls[1]!.req).toEqual({ vm: "vm-0f3a91", name: "", auth: "inherit" });
+    expect(inherited.authSource).toBe("org");
+  });
+
+  it("refuses an unknown auth before the wire", async () => {
+    const t = new FakeTransport([]);
+    const proxies = new Machines(asTransport(t)).proxies;
+    for (const bad of ["", "yes", "ON", null, true]) {
+      await expect(proxies.setAuth("alpha", bad as never)).rejects.toThrow(/"on", "off" or "inherit"/);
+    }
+    await expect(proxies.create("alpha", "web", 3000, { auth: "yes" as never })).rejects.toThrow(
+      /"on", "off" or "inherit"/,
+    );
+    // Neither half: the call would change nothing.
+    await expect(proxies.setAuth("alpha", { name: "api" })).rejects.toThrow(/needs auth, allowPreflight, or both/);
+    await expect(proxies.setAuth("alpha", undefined as never)).rejects.toThrow(/needs auth, allowPreflight, or both/);
+    await expect(proxies.setAuth("alpha", { allowPreflight: "yes" as never })).rejects.toThrow(/true or false/);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("setAuth sends allowPreflight only when asked, alone or beside auth", async () => {
+    const answer = { auth: true, authSetting: "on", authSource: "proxy", authPreflight: true };
+    const t = new FakeTransport([answer, answer, answer]);
+    const proxies = new Machines(asTransport(t)).proxies;
+    // The preflight alone: `auth` goes out empty, which leaves it as it is.
+    const resolved = await proxies.setAuth("alpha", { name: "api", allowPreflight: true });
+    await proxies.setAuth("alpha", "on", { name: "api", allowPreflight: false });
+    await proxies.setAuth("alpha", "on", { name: "api" });
+    const wire = t.calls.map((c) => onTheWire(SetProxyAuthRequest, c.req));
+    expect(wire.map((r) => [r.auth, r.allowPreflight])).toEqual([
+      ["", true],
+      // An explicit false is sent; left out, the field stays absent.
+      ["on", false],
+      ["on", undefined],
+    ]);
+    expect(wire.every((r) => r.vm === "alpha" && r.name === "api")).toBe(true);
+    expect(resolved.authPreflight).toBe(true);
   });
 });
 
@@ -1617,6 +1825,36 @@ describe("orgs", () => {
     for (const bad of ["", "maybe", undefined]) {
       await expect(orgs.setBotProtectionDefault("o1", bad as never)).rejects.toThrow(/clearBotProtectionDefault/);
     }
+    expect(t.calls).toEqual([]);
+  });
+
+  it("set/get the proxy sign-in default", async () => {
+    const t = new FakeTransport([{}, {}, { enabled: true }, { enabled: false }]);
+    const orgs = new Orgs(asTransport(t));
+    await orgs.setProxyAuthDefault("o1", { enabled: true });
+    await orgs.setProxyAuthDefault("", { enabled: false });
+    expect(await orgs.getProxyAuthDefault("o1")).toEqual({ enabled: true });
+    expect(await orgs.getProxyAuthDefault()).toEqual({ enabled: false });
+    expect(t.calls.map((c) => c.method)).toEqual([
+      "SetOrgProxyAuthDefault",
+      "SetOrgProxyAuthDefault",
+      "GetOrgProxyAuthDefault",
+      "GetOrgProxyAuthDefault",
+    ]);
+    expect(t.calls.map((c) => c.req)).toEqual([
+      { orgId: "o1", enabled: true },
+      { orgId: "", enabled: false },
+      { orgId: "o1" },
+      { orgId: "" },
+    ]);
+  });
+
+  it("setProxyAuthDefault without enabled is refused", async () => {
+    // A missing value would go out as false and turn the default off.
+    const t = new FakeTransport([]);
+    const orgs = new Orgs(asTransport(t));
+    await expect(orgs.setProxyAuthDefault("o1", {} as never)).rejects.toThrow(/enabled: true or false/);
+    await expect(orgs.setProxyAuthDefault("o1", undefined as never)).rejects.toThrow(/enabled: true or false/);
     expect(t.calls).toEqual([]);
   });
 

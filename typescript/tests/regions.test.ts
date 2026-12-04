@@ -280,6 +280,21 @@ describe("routing", () => {
     expect(made).toEqual([]);
   });
 
+  it("a proxy's sign-in goes to its region, the org default home", async () => {
+    const { router, home, at } = make(
+      {
+        [HOME]: { ListRegions: listing(), SetOrgProxyAuthDefault: {}, GetOrgProxyAuthDefault: { enabled: true } },
+        [NYC]: { SetProxyAuth: { auth: true, authSetting: "on", authSource: "proxy" } },
+      },
+      "nyc",
+    );
+    await new Orgs(router).setProxyAuthDefault("", { enabled: true });
+    await new Orgs(router).getProxyAuthDefault();
+    await new Machines(router).proxies.setAuth("alpha", "on");
+    expect(home.methods()).toEqual(["SetOrgProxyAuthDefault", "GetOrgProxyAuthDefault", "ListRegions"]);
+    expect(at(NYC)?.methods()).toEqual(["SetProxyAuth"]);
+  });
+
   it('refuses "all" outside list()', async () => {
     const { router } = make({ [HOME]: { ListRegions: listing() } });
     await expect(new Machines(router).get("alpha", { region: "all" })).rejects.toThrow("list");

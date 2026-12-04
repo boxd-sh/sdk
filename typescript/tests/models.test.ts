@@ -6,6 +6,7 @@ import {
   toBackup,
   toBackupSchedule,
   toBilling,
+  toCreatedProxy,
   toBillingActivityPage,
   toCheckpoint,
   toInvitedOrgMember,
@@ -17,10 +18,12 @@ import {
   toExposedPort,
   toMachine,
   toMachineFromCreate,
+  toOrgProxyAuthDefault,
   toOrgRdpDefault,
   toOrgRdpDefaultResult,
   toRdpPassword,
   toProxy,
+  toProxyAuth,
   toSecret,
   toSnapshot,
   toAccount,
@@ -606,6 +609,10 @@ describe("other mappers", () => {
       portDisplay: "auto (8000)",
       portMode: "auto",
       effectivePort: 8000,
+      auth: false,
+      authSetting: "inherit",
+      authSource: "org",
+      authPreflight: false,
     });
     expect(p.name).toBeNull();
     expect(p.machineId).toBe("vm_1");
@@ -628,10 +635,69 @@ describe("other mappers", () => {
       portDisplay: "3000",
       portMode: "locked",
       effectivePort: 3000,
+      auth: false,
+      authSetting: "inherit",
+      authSource: "org",
+      authPreflight: false,
     });
     expect(p.name).toBe("api");
     expect(p.port).toBe(3000);
     expect(p.portMode).toBe("locked");
+  });
+
+  it("proxy: reports its sign-in and where it comes from", () => {
+    const base = {
+      name: "admin",
+      vmId: "vm_1",
+      vmName: "brave-otter",
+      domain: "admin.brave-otter.boxd.sh",
+      port: 8080,
+      isDefault: false,
+      portDisplay: "8080",
+      portMode: "locked",
+      effectivePort: 8080,
+      authPreflight: false,
+    };
+    const inherited = toProxy({ ...base, auth: true, authSetting: "inherit", authSource: "org" });
+    expect([inherited.auth, inherited.authSetting, inherited.authSource]).toEqual([true, "inherit", "org"]);
+    const own = toProxy({ ...base, auth: false, authSetting: "off", authSource: "proxy" });
+    expect([own.auth, own.authSetting, own.authSource]).toEqual([false, "off", "proxy"]);
+    // A server without sign-in on proxies sends neither: none of its proxies
+    // asks for one, as an inheriting proxy under an org default that is off.
+    const old = toProxy({ ...base, auth: false, authSetting: "", authSource: "" });
+    expect([old.auth, old.authSetting, old.authSource]).toEqual([false, "inherit", "org"]);
+    expect(inherited.authPreflight).toBe(false);
+    expect(toProxy({ ...base, auth: true, authSetting: "on", authSource: "proxy", authPreflight: true }).authPreflight).toBe(
+      true,
+    );
+  });
+
+  it("created proxy: echoes its sign-in, and reads an older server's as inheriting", () => {
+    const base = { name: "admin", vmName: "brave-otter", domain: "admin.brave-otter.boxd.sh", port: 8080 };
+    expect(toCreatedProxy({ ...base, auth: true, authSetting: "on", authSource: "proxy" })).toEqual({
+      name: "admin",
+      port: 8080,
+      auth: true,
+      authSetting: "on",
+      authSource: "proxy",
+    });
+    expect(toCreatedProxy({ ...base, auth: false, authSetting: "", authSource: "" })).toEqual({
+      name: "admin",
+      port: 8080,
+      auth: false,
+      authSetting: "inherit",
+      authSource: "org",
+    });
+  });
+
+  it("proxy sign-in: setAuth's answer and the org default", () => {
+    expect(toProxyAuth({ auth: true, authSetting: "on", authSource: "proxy", authPreflight: true })).toEqual({
+      auth: true,
+      authSetting: "on",
+      authSource: "proxy",
+      authPreflight: true,
+    });
+    expect(toOrgProxyAuthDefault({ enabled: true })).toEqual({ enabled: true });
   });
 
   it("exposed port keeps its numbers, renames vmPort, and carries the machine id", () => {

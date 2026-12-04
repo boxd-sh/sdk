@@ -102,6 +102,7 @@ from .models import (
     OrgMember,
     OrgMemberMachine,
     OrgMembers,
+    OrgProxyAuthDefault,
     OrgRdpDefault,
     OrgRdpDefaultResult,
     OrgRef,
@@ -109,6 +110,7 @@ from .models import (
     OrgSnapshotVersionsKeepResult,
     OrgUsage,
     Proxy,
+    ProxyAuth,
     RdpPassword,
     Region,
     RegionCount,
@@ -376,12 +378,37 @@ def proxy(msg) -> Proxy:
         port=msg.effective_port,
         port_mode=msg.port_mode,
         is_default=msg.is_default,
+        **_proxy_sign_in(msg),
+        auth_preflight=msg.auth_preflight,
+    )
+
+
+def _proxy_sign_in(msg) -> dict:
+    """A proxy's `auth` / `auth_setting` / `auth_source`, from a `ProxyInfo`
+    or a `CreateProxyResponse`. A server from before sign-in on proxies sends
+    neither setting: all of its proxies serve without one, as an inheriting
+    proxy does under an org default that is off."""
+    return {
+        "auth": msg.auth,
+        "auth_setting": msg.auth_setting or "inherit",
+        "auth_source": msg.auth_source or "org",
+    }
+
+
+def proxy_auth(msg) -> ProxyAuth:
+    """`SetProxyAuthResponse`: the route's sign-in as it now resolves."""
+    return ProxyAuth(
+        auth=msg.auth,
+        auth_setting=msg.auth_setting,
+        auth_source=msg.auth_source,
+        auth_preflight=msg.auth_preflight,
     )
 
 
 def created_proxy(msg) -> CreatedProxy:
-    """`CreateProxyResponse` confirms the subdomain and the port it points at."""
-    return CreatedProxy(name=msg.name, port=msg.port)
+    """`CreateProxyResponse` confirms the subdomain, the port it points at and
+    its sign-in."""
+    return CreatedProxy(name=msg.name, port=msg.port, **_proxy_sign_in(msg))
 
 
 def checkpoint(msg) -> Checkpoint:
@@ -1018,6 +1045,10 @@ def org_bot_protection_default_result(msg) -> OrgBotProtectionDefaultResult:
         machines_off=msg.machines_off,
         machines_skipped=msg.machines_skipped,
     )
+
+
+def org_proxy_auth_default(msg) -> OrgProxyAuthDefault:
+    return OrgProxyAuthDefault(enabled=msg.enabled)
 
 
 def created_org(msg) -> CreatedOrg:

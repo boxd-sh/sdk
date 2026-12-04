@@ -128,6 +128,7 @@ export type {
 } from "./computerOpenAI.js";
 export { MachinePorts } from "./ports.js";
 export { MachineProxies } from "./proxies.js";
+export type { ProxySetAuthParams } from "./proxies.js";
 export { MachineAgents } from "./agents.js";
 export { Integrations } from "./integrations.js";
 export type { IntegrationOrgOption } from "./integrations.js";
@@ -173,6 +174,7 @@ export type {
   OrgIdleIgnoreOutboundDefaultParams,
   OrgMachineDefaultsParams,
   OrgMachineLimitRequestParams,
+  OrgProxyAuthDefaultParams,
   OrgRdpDefaultParams,
   OrgSnapshotVersionsKeepParams,
   OrgUsageParams,
@@ -255,6 +257,7 @@ export type {
   OrgMember,
   OrgMemberMachine,
   OrgMembers,
+  OrgProxyAuthDefault,
   OrgRdpDefault,
   OrgRdpDefaultResult,
   OrgSnapshotVersionsKeep,
@@ -264,6 +267,9 @@ export type {
   OrgUsage,
   PortProtocol,
   Proxy,
+  ProxyAuth,
+  ProxyAuthSetting,
+  ProxyAuthSource,
   ProxyPortMode,
   RdpPassword,
   Region,

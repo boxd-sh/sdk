@@ -25,6 +25,7 @@ from ..models import (
     OrgMachineDefaults,
     OrgMachineLimit,
     OrgMembers,
+    OrgProxyAuthDefault,
     OrgRdpDefault,
     OrgRdpDefaultResult,
     OrgSnapshotVersionsKeep,
@@ -464,6 +465,34 @@ class Orgs(Namespace):
         self._transport.call(
             "SetOrgBotProtectionDefault",
             api_pb2.SetOrgBotProtectionDefaultRequest(org_id=org, mode=""),
+        )
+
+    def set_proxy_auth_default(self, org: str = "", *, enabled: bool) -> None:
+        """Set whether the proxies of the org's machines require a boxd
+        sign-in, unless a proxy has a setting of its own. Requires org admin.
+
+        Every proxy follows this default until someone sets its own (see
+        :meth:`Proxies.set_auth`). It is not copied onto proxies: a change
+        reaches every proxy that inherits it at once, and a proxy with its
+        own setting keeps it. It starts off.
+        """
+        if enabled is None:
+            raise ValueError("set_proxy_auth_default needs enabled=True or False")
+        self._transport.call(
+            "SetOrgProxyAuthDefault",
+            api_pb2.SetOrgProxyAuthDefaultRequest(org_id=org, enabled=enabled),
+        )
+
+    def get_proxy_auth_default(self, org: str = "") -> OrgProxyAuthDefault:
+        """Whether the org's proxies that inherit require a boxd sign-in.
+
+        Readable by any member.
+        """
+        return m.org_proxy_auth_default(
+            self._transport.call(
+                "GetOrgProxyAuthDefault",
+                api_pb2.GetOrgProxyAuthDefaultRequest(org_id=org),
+            )
         )
 
     def get_machine_limit(self, org: str = "") -> OrgMachineLimit:
@@ -991,6 +1020,24 @@ class AsyncOrgs(Namespace):
         await self._transport.call(
             "SetOrgBotProtectionDefault",
             api_pb2.SetOrgBotProtectionDefaultRequest(org_id=org, mode=""),
+        )
+
+    async def set_proxy_auth_default(self, org: str = "", *, enabled: bool) -> None:
+        """See :meth:`Orgs.set_proxy_auth_default`."""
+        if enabled is None:
+            raise ValueError("set_proxy_auth_default needs enabled=True or False")
+        await self._transport.call(
+            "SetOrgProxyAuthDefault",
+            api_pb2.SetOrgProxyAuthDefaultRequest(org_id=org, enabled=enabled),
+        )
+
+    async def get_proxy_auth_default(self, org: str = "") -> OrgProxyAuthDefault:
+        """See :meth:`Orgs.get_proxy_auth_default`."""
+        return m.org_proxy_auth_default(
+            await self._transport.call(
+                "GetOrgProxyAuthDefault",
+                api_pb2.GetOrgProxyAuthDefaultRequest(org_id=org),
+            )
         )
 
     async def get_machine_limit(self, org: str = "") -> OrgMachineLimit:

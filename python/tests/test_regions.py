@@ -218,6 +218,27 @@ def test_account_and_org_calls_always_go_home():
     assert made == {}
 
 
+def test_a_proxys_sign_in_goes_to_its_region_and_the_org_default_home():
+    router, home, made = make(
+        {
+            "ListRegions": listing(),
+            "SetOrgProxyAuthDefault": api_pb2.SetOrgProxyAuthDefaultResponse(),
+            "GetOrgProxyAuthDefault": api_pb2.GetOrgProxyAuthDefaultResponse(),
+        },
+        {NYC: {"SetProxyAuth": api_pb2.SetProxyAuthResponse(auth=True)}},
+        region="nyc",
+    )
+    Orgs(router).set_proxy_auth_default(enabled=True)
+    Orgs(router).get_proxy_auth_default()
+    Machines(router).proxies.set_auth("alpha", "on")
+    assert home.methods() == [
+        "SetOrgProxyAuthDefault",
+        "GetOrgProxyAuthDefault",
+        "ListRegions",
+    ]
+    assert made[NYC].methods() == ["SetProxyAuth"]
+
+
 def test_region_comes_from_the_argument_then_the_environment(monkeypatch):
     assert resolve_region(None) is None
     monkeypatch.setenv("BOXD_REGION", "nyc")

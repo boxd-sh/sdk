@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Union
 
 from ._generated import api_pb2
-from .models import ProxyEntry, ScreenshotOptions, VolumeMount
+from .models import ProxyAuthSetting, ProxyEntry, ScreenshotOptions, VolumeMount
 
 _SIZE_RE = re.compile(r"^(\d+)\s*([KMGT]?)i?[Bb]?$", re.IGNORECASE)
 _MULTIPLIERS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
@@ -32,6 +32,13 @@ def parse_size(value: int | str | None) -> int:
     if not m:
         raise ValueError(f"invalid size: {value!r}")
     return int(m.group(1)) * _MULTIPLIERS[m.group(2).upper()]
+
+
+def proxy_auth(auth: ProxyAuthSetting) -> ProxyAuthSetting:
+    """A proxy's sign-in setting, checked before it is sent."""
+    if auth not in ("on", "off", "inherit"):
+        raise ValueError(f"auth must be 'on', 'off' or 'inherit', not {auth!r}")
+    return auth
 
 
 def vm_config(
@@ -90,7 +97,13 @@ def vm_config(
     if ssh is not None or rdp is not None or proxies is not None:
         network = api_pb2.NetworkConfig(
             proxies=[
-                api_pb2.ProxyEntry(name=p.name, port=p.port) for p in (proxies or [])
+                api_pb2.ProxyEntry(
+                    name=p.name,
+                    port=p.port,
+                    # None is "inherit" (""): the org's default.
+                    auth="" if p.auth is None else proxy_auth(p.auth),
+                )
+                for p in (proxies or [])
             ],
         )
         if ssh is not None:
@@ -616,6 +629,26 @@ def set_org_rdp_default(
     )
     if enabled is not None:
         request.enabled = enabled
+    return request
+
+
+def set_proxy_auth(
+    *,
+    machine: str,
+    name: str | None,
+    auth: ProxyAuthSetting | None,
+    allow_preflight: bool | None,
+) -> api_pb2.SetProxyAuthRequest:
+    """Build a `SetProxyAuth` request. An empty `auth` and an absent
+    `allow_preflight` each leave the route's value as it is, so a call that
+    gives neither would change nothing and is refused."""
+    if auth is None and allow_preflight is None:
+        raise ValueError("set_auth needs auth, allow_preflight, or both")
+    request = api_pb2.SetProxyAuthRequest(
+        vm=machine, name=name or "", auth="" if auth is None else proxy_auth(auth)
+    )
+    if allow_preflight is not None:
+        request.allow_preflight = allow_preflight
     return request
 
 

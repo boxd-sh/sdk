@@ -406,6 +406,133 @@ def test_set_idle_ignore_outbound_sends_the_flag_either_way():
     ]
 
 
+def _routes(**settings):
+    """A `ListProxies` answer: each route's `auth_setting` ("" = not sent)."""
+    return api_pb2.ListProxiesResponse(
+        proxies=[
+            api_pb2.ProxyInfo(name=name, auth=setting == "on", auth_setting=setting)
+            for name, setting in settings.items()
+        ]
+    )
+
+
+def test_create_time_proxies_carry_auth():
+    transport = FakeTransport(
+        [*_created("a"), _routes(admin="on", web="inherit"), *_forked("b"), *_created("c")]
+    )
+    machines = Machines(transport)
+    machines.create(
+        "a",
+        proxies=[
+            ProxyEntry(name="admin", port=8080, auth="on"),
+            ProxyEntry(name="web", port=3000),
+        ],
+    )
+    machines.fork("alpha", "b", proxies=[ProxyEntry(name="admin", auth="off")])
+    machines.create(
+        "c", from_snapshot="base", proxies=[ProxyEntry(name="admin", auth="inherit")]
+    )
+    sent = [r for method, r in transport.calls if method not in ("GetVm", "ListProxies")]
+    # Unset is "inherit" (""): the org's default.
+    assert [(p.name, p.auth) for p in sent[0].config.network.proxies] == [
+        ("admin", "on"),
+        ("web", ""),
+    ]
+    assert sent[1].config.network.proxies[0].auth == "off"
+    assert sent[2].config.network.proxies[0].auth == "inherit"
+
+
+def test_a_create_that_asks_for_a_sign_in_reads_the_routes_back():
+    # Applied: one ListProxies, on the machine in the create's region, and
+    # the machine comes back as usual.
+    transport = FakeTransport([*_created("a"), _routes(admin="on", web="inherit")])
+    machine = Machines(transport).create(
+        "a",
+        proxies=[ProxyEntry(name="admin", auth="on"), ProxyEntry(name="web")],
+        region="nyc",
+    )
+    assert machine.name == "a"
+    assert [c[0] for c in transport.calls] == ["CreateVm", "GetVm", "ListProxies"]
+    assert transport.calls[2][1].vm == "vm-1"
+    assert transport.regions == ["nyc", "nyc", "nyc"]
+
+
+def test_a_create_whose_sign_in_was_not_applied_says_the_routes_are_public():
+    # A server from before sign-in on proxies ignores `ProxyEntry.auth` and
+    # lists the routes without a setting; a route may be missing altogether.
+    transport = FakeTransport([*_created("a"), _routes(admin="", web="")])
+    with pytest.raises(BoxdError, match="didn't apply the sign-in") as raised:
+        Machines(transport).create(
+            "a",
+            proxies=[
+                ProxyEntry(name="admin", auth="on"),
+                ProxyEntry(name="web"),
+                ProxyEntry(name="api", auth="on"),
+            ],
+        )
+    message = str(raised.value)
+    assert "machine 'a' (vm-1) was created" in message
+    assert "routes 'admin', 'api': they are public" in message
+    assert "'web'" not in message
+
+    # The same after a fork and a restore.
+    for answers, make in (
+        (
+            _forked("b"),
+            lambda ms: ms.fork("alpha", "b", proxies=[ProxyEntry(name="admin", auth="on")]),
+        ),
+        (
+            _created("c"),
+            lambda ms: ms.create(
+                "c", from_snapshot="base", proxies=[ProxyEntry(name="admin", auth="on")]
+            ),
+        ),
+    ):
+        transport = FakeTransport([*answers, _routes(admin="")])
+        with pytest.raises(BoxdError, match="didn't apply the sign-in"):
+            make(Machines(transport))
+        assert transport.calls[-1][0] == "ListProxies"
+
+
+def test_a_create_that_asks_for_no_sign_in_reads_nothing_back():
+    transport = FakeTransport([*_created("a"), *_forked("b"), *_created("c")])
+    machines = Machines(transport)
+    machines.create(
+        "a", proxies=[ProxyEntry(name="admin", auth="off"), ProxyEntry(name="web")]
+    )
+    machines.fork("alpha", "b", proxies=[ProxyEntry(name="admin", auth="inherit")])
+    machines.create("c")
+    assert "ListProxies" not in [c[0] for c in transport.calls]
+
+
+async def test_async_create_reads_the_routes_back_too():
+    transport = FakeAsyncTransport([*_created("a"), _routes(admin="on")])
+    await AsyncMachines(transport).create("a", proxies=[ProxyEntry(name="admin", auth="on")])
+    assert [c[0] for c in transport.calls] == ["CreateVm", "GetVm", "ListProxies"]
+
+    transport = FakeAsyncTransport([*_forked("b"), _routes(admin="")])
+    with pytest.raises(BoxdError, match="didn't apply the sign-in"):
+        await AsyncMachines(transport).fork(
+            "alpha", "b", proxies=[ProxyEntry(name="admin", auth="on")]
+        )
+
+    transport = FakeAsyncTransport([*_created("c")])
+    await AsyncMachines(transport).create("c", proxies=[ProxyEntry(name="admin", auth="off")])
+    assert "ListProxies" not in [c[0] for c in transport.calls]
+
+
+def test_create_time_proxies_refuse_an_unknown_auth_before_the_wire():
+    transport = FakeTransport([])
+    # Checked when the entry is made ...
+    with pytest.raises(ValueError):
+        ProxyEntry(name="admin", auth="yes")
+    # ... and again when it is sent, for one built without validation.
+    entry = ProxyEntry.model_construct(name="admin", port=0, auth="yes")
+    with pytest.raises(ValueError, match="'on', 'off' or 'inherit'"):
+        Machines(transport).create("a", proxies=[entry])
+    assert transport.calls == []
+
+
 def test_create_sends_ssh_only_when_asked():
     # `optional` on the wire: unset gives a new machine SSH, so a defaulted
     # True must never go out, not even next to proxies.
@@ -1282,6 +1409,120 @@ def test_proxies_set_port_accepts_auto_for_the_default_route():
     assert transport.calls[0][1].name == ""
 
 
+def test_proxies_create_sends_auth_only_when_asked_and_echoes_the_sign_in():
+    transport = FakeTransport(
+        [
+            api_pb2.CreateProxyResponse(
+                name="web", port=3000, auth=False, auth_setting="inherit", auth_source="org"
+            ),
+            api_pb2.CreateProxyResponse(
+                name="admin", port=8080, auth=True, auth_setting="on", auth_source="proxy"
+            ),
+        ]
+    )
+    proxies = Machines(transport).proxies
+    web = proxies.create("alpha", "web", 3000)
+    admin = proxies.create("alpha", "admin", 8080, auth="on")
+    # Empty is "inherit" on the wire: the org's default.
+    assert transport.calls[0][1].auth == ""
+    assert transport.calls[1][1].auth == "on"
+    assert (web.auth, web.auth_setting, web.auth_source) == (False, "inherit", "org")
+    assert (admin.auth, admin.auth_setting, admin.auth_source) == (True, "on", "proxy")
+
+
+def test_proxies_create_says_when_the_cluster_could_not_apply_auth():
+    # A server from before sign-in on proxies ignores `auth` and answers
+    # without an `auth_setting`: the route it made requires no sign-in.
+    for asked in ("on",):
+        transport = FakeTransport([api_pb2.CreateProxyResponse(name="admin", port=8080)])
+        with pytest.raises(BoxdError, match="doesn't support proxy sign-in yet") as raised:
+            Machines(transport).proxies.create("alpha", "admin", 8080, auth=asked)
+        assert not isinstance(raised.value, ValueError)
+        assert "'admin' was created" in str(raised.value)
+        assert f"auth={asked!r} was not applied" in str(raised.value)
+        # The route was created: the call went out once.
+        assert [c[0] for c in transport.calls] == ["CreateProxy"]
+
+    # Nothing was asked that it could not do: such a server's route is open,
+    # which is what "off" asks for and what inheriting the (off) org default
+    # gives.
+    for asked in (None, "inherit", "off"):
+        transport = FakeTransport([api_pb2.CreateProxyResponse(name="web", port=3000)])
+        created = Machines(transport).proxies.create("alpha", "web", 3000, auth=asked)
+        assert (created.auth, created.auth_setting, created.auth_source) == (
+            False,
+            "inherit",
+            "org",
+        )
+
+
+def test_proxies_set_auth_addresses_the_route_and_reports_how_it_resolves():
+    transport = FakeTransport(
+        [
+            api_pb2.SetProxyAuthResponse(auth=True, auth_setting="on", auth_source="proxy"),
+            api_pb2.SetProxyAuthResponse(auth=False, auth_setting="inherit", auth_source="org"),
+        ]
+    )
+    proxies = Machines(transport).proxies
+    on = proxies.set_auth("alpha", "on", name="api")
+    method, request = transport.calls[0]
+    assert method == "SetProxyAuth"
+    assert (request.vm, request.name, request.auth) == ("alpha", "api", "on")
+    assert (on.auth, on.auth_setting, on.auth_source) == (True, "on", "proxy")
+
+    # No name = the machine's default route.
+    inherited = proxies.set_auth("vm-0f3a91", "inherit")
+    _, request = transport.calls[1]
+    assert (request.vm, request.name, request.auth) == ("vm-0f3a91", "", "inherit")
+    assert (inherited.auth, inherited.auth_source) == (False, "org")
+
+
+def test_proxies_refuse_an_unknown_auth_before_the_wire():
+    transport = FakeTransport([])
+    proxies = Machines(transport).proxies
+    for bad in ("", "yes", "ON", True):
+        with pytest.raises(ValueError, match="'on', 'off' or 'inherit'"):
+            proxies.set_auth("alpha", bad)
+    with pytest.raises(ValueError, match="'on', 'off' or 'inherit'"):
+        proxies.create("alpha", "web", 3000, auth="yes")
+    # Neither half: the call would change nothing.
+    for neither in ({}, {"auth": None, "allow_preflight": None}):
+        with pytest.raises(ValueError, match="needs auth, allow_preflight, or both"):
+            proxies.set_auth("alpha", name="api", **neither)
+    assert transport.calls == []
+
+
+def test_proxies_set_auth_sends_allow_preflight_only_when_asked():
+    transport = FakeTransport(
+        [
+            api_pb2.SetProxyAuthResponse(
+                auth=True, auth_setting="on", auth_source="proxy", auth_preflight=True
+            ),
+            api_pb2.SetProxyAuthResponse(auth=True, auth_setting="on", auth_source="proxy"),
+            api_pb2.SetProxyAuthResponse(auth=True, auth_setting="on", auth_source="proxy"),
+        ]
+    )
+    proxies = Machines(transport).proxies
+    # The preflight alone: `auth` goes out empty, which leaves it as it is.
+    resolved = proxies.set_auth("alpha", name="api", allow_preflight=True)
+    proxies.set_auth("alpha", "on", name="api", allow_preflight=False)
+    proxies.set_auth("alpha", "on", name="api")
+    first, off, unset = (c[1] for c in transport.calls)
+    assert (first.auth, first.HasField("allow_preflight"), first.allow_preflight) == (
+        "",
+        True,
+        True,
+    )
+    # An explicit False is sent; left out, the field stays absent.
+    assert (off.auth, off.HasField("allow_preflight"), off.allow_preflight) == (
+        "on",
+        True,
+        False,
+    )
+    assert not unset.HasField("allow_preflight")
+    assert resolved.auth_preflight is True
+
+
 def test_proxies_create_and_list():
     transport = FakeTransport(
         [
@@ -1302,11 +1543,17 @@ def test_proxies_create_and_list():
     )
     proxies = Machines(transport).proxies
     created = proxies.create("alpha", "web", 3000)
-    # The create response confirms the subdomain and the port it points at,
-    # and carries nothing else — `list()` is where the rest lives.
+    # The create response confirms the subdomain, the port it points at and
+    # its sign-in, and carries nothing else — `list()` is where the rest lives.
     assert created.name == "web"
     assert created.port == 3000
-    assert set(created.model_dump()) == {"name", "port"}
+    assert set(created.model_dump()) == {
+        "name",
+        "port",
+        "auth",
+        "auth_setting",
+        "auth_source",
+    }
 
     listed = proxies.list("alpha")[0]
     assert listed.is_default is True
@@ -1648,6 +1895,40 @@ def test_orgs_set_get_clear_bot_protection_default():
     # server that predates `platform_mode` leaves it None.
     default = ns.get_bot_protection_default("o1")
     assert (default.is_set, default.mode, default.platform_mode) == (False, "on", None)
+
+
+def test_orgs_set_and_get_proxy_auth_default():
+    from boxd.resources.orgs import Orgs
+
+    transport = FakeTransport(
+        [
+            api_pb2.SetOrgProxyAuthDefaultResponse(),
+            api_pb2.SetOrgProxyAuthDefaultResponse(),
+            api_pb2.GetOrgProxyAuthDefaultResponse(enabled=True),
+            api_pb2.GetOrgProxyAuthDefaultResponse(),
+        ]
+    )
+    ns = Orgs(transport)
+    assert ns.set_proxy_auth_default("o1", enabled=True) is None
+    ns.set_proxy_auth_default(enabled=False)
+    assert ns.get_proxy_auth_default("o1").enabled is True
+    assert ns.get_proxy_auth_default().enabled is False
+    assert [c[0] for c in transport.calls] == [
+        "SetOrgProxyAuthDefault",
+        "SetOrgProxyAuthDefault",
+        "GetOrgProxyAuthDefault",
+        "GetOrgProxyAuthDefault",
+    ]
+    requests = [c[1] for c in transport.calls]
+    assert (requests[0].org_id, requests[0].enabled) == ("o1", True)
+    # No org = your home org.
+    assert (requests[1].org_id, requests[1].enabled) == ("", False)
+    assert (requests[2].org_id, requests[3].org_id) == ("o1", "")
+
+    # A missing value would go out as False and turn the default off.
+    with pytest.raises(ValueError, match="enabled=True or False"):
+        ns.set_proxy_auth_default("o1", enabled=None)
+    assert len(transport.calls) == 4
 
 
 def test_set_bot_protection_default_refuses_what_would_clear_it():
@@ -2200,6 +2481,68 @@ async def test_async_proxies_set_port_accepts_auto():
     await AsyncMachines(transport).proxies.set_port("alpha", "auto")
     assert transport.calls[0][1].port == "auto"
     assert transport.calls[0][1].name == ""
+
+
+async def test_async_proxy_auth_matches_sync():
+    from boxd.resources.orgs import AsyncOrgs
+
+    transport = FakeAsyncTransport(
+        [
+            api_pb2.CreateProxyResponse(
+                name="admin", port=8080, auth_setting="off", auth_source="proxy"
+            ),
+            api_pb2.SetProxyAuthResponse(auth=True, auth_setting="on", auth_source="proxy"),
+            api_pb2.SetOrgProxyAuthDefaultResponse(),
+            api_pb2.GetOrgProxyAuthDefaultResponse(enabled=True),
+        ]
+    )
+    proxies = AsyncMachines(transport).proxies
+    created = await proxies.create("alpha", "admin", 8080, auth="off")
+    assert (created.auth, created.auth_setting, created.auth_source) == (
+        False,
+        "off",
+        "proxy",
+    )
+    resolved = await proxies.set_auth("alpha", "on", name="admin")
+    orgs = AsyncOrgs(transport)
+    await orgs.set_proxy_auth_default("o1", enabled=True)
+    default = await orgs.get_proxy_auth_default("o1")
+    assert [c[0] for c in transport.calls] == [
+        "CreateProxy",
+        "SetProxyAuth",
+        "SetOrgProxyAuthDefault",
+        "GetOrgProxyAuthDefault",
+    ]
+    assert transport.calls[0][1].auth == "off"
+    assert (transport.calls[1][1].name, transport.calls[1][1].auth) == ("admin", "on")
+    assert (resolved.auth, resolved.auth_setting, resolved.auth_source) == (
+        True,
+        "on",
+        "proxy",
+    )
+    assert (transport.calls[2][1].org_id, transport.calls[2][1].enabled) == ("o1", True)
+    assert default.enabled is True
+    with pytest.raises(ValueError, match="'on', 'off' or 'inherit'"):
+        await proxies.set_auth("alpha", "yes")
+    assert len(transport.calls) == 4
+
+    # The preflight alone, as on the sync namespace.
+    transport = FakeAsyncTransport(
+        [api_pb2.SetProxyAuthResponse(auth=True, auth_setting="on", auth_preflight=True)]
+    )
+    resolved = await AsyncMachines(transport).proxies.set_auth(
+        "alpha", name="admin", allow_preflight=True
+    )
+    assert (transport.calls[0][1].auth, transport.calls[0][1].allow_preflight) == ("", True)
+    assert resolved.auth_preflight is True
+    with pytest.raises(ValueError, match="needs auth, allow_preflight, or both"):
+        await AsyncMachines(transport).proxies.set_auth("alpha")
+
+    # An older cluster's create is refused the same way as the sync one's.
+    transport = FakeAsyncTransport([api_pb2.CreateProxyResponse(name="admin", port=8080)])
+    with pytest.raises(BoxdError, match="doesn't support proxy sign-in yet"):
+        await AsyncMachines(transport).proxies.create("alpha", "admin", 8080, auth="on")
+    assert [c[0] for c in transport.calls] == ["CreateProxy"]
 
 
 async def test_async_secrets_delete_returns_the_servers_confirmation():
