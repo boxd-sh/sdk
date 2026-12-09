@@ -1531,7 +1531,8 @@ console.log(boxd.domains.dnsInstructions("app.example.com", {
 const domain = await boxd.domains.create({ domain: "app.example.com", machine: id });
 domain.status;      // "pending" | "active"
 domain.lastError;   // empty once active
-await boxd.domains.list();
+await boxd.domains.list();                  // your machines' domains in your default org
+await boxd.domains.list({ org: "acme" });   // or a named org
 await boxd.domains.delete("app.example.com");
 ```
 

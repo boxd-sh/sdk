@@ -1540,7 +1540,12 @@ message AddCustomDomainResponse {
   CustomDomainInfo domain = 1;
 }
 
-message ListCustomDomainsRequest {}
+// Lists the custom domains on the caller's own machines in one org.
+message ListCustomDomainsRequest {
+  // Org context (name or id), like ListVms: empty = the caller's default org
+  // (for an API key fenced to an org: that org). The caller must be a member.
+  string org = 1;
+}
 message ListCustomDomainsResponse {
   repeated CustomDomainInfo domains = 1;
 }

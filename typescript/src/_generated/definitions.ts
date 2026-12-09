@@ -1876,7 +1876,13 @@ export interface AddCustomDomainResponse {
   domain?: CustomDomainInfo | undefined;
 }
 
+/** Lists the custom domains on the caller's own machines in one org. */
 export interface ListCustomDomainsRequest {
+  /**
+   * Org context (name or id), like ListVms: empty = the caller's default org
+   * (for an API key fenced to an org: that org). The caller must be a member.
+   */
+  org: string;
 }
 
 export interface ListCustomDomainsResponse {
@@ -14936,11 +14942,14 @@ export const AddCustomDomainResponse: MessageFns<AddCustomDomainResponse> = {
 };
 
 function createBaseListCustomDomainsRequest(): ListCustomDomainsRequest {
-  return {};
+  return { org: "" };
 }
 
 export const ListCustomDomainsRequest: MessageFns<ListCustomDomainsRequest> = {
-  encode(_: ListCustomDomainsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: ListCustomDomainsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.org !== "") {
+      writer.uint32(10).string(message.org);
+    }
     return writer;
   },
 
@@ -14951,6 +14960,14 @@ export const ListCustomDomainsRequest: MessageFns<ListCustomDomainsRequest> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.org = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -14960,20 +14977,24 @@ export const ListCustomDomainsRequest: MessageFns<ListCustomDomainsRequest> = {
     return message;
   },
 
-  fromJSON(_: any): ListCustomDomainsRequest {
-    return {};
+  fromJSON(object: any): ListCustomDomainsRequest {
+    return { org: isSet(object.org) ? globalThis.String(object.org) : "" };
   },
 
-  toJSON(_: ListCustomDomainsRequest): unknown {
+  toJSON(message: ListCustomDomainsRequest): unknown {
     const obj: any = {};
+    if (message.org !== "") {
+      obj.org = message.org;
+    }
     return obj;
   },
 
   create(base?: DeepPartial<ListCustomDomainsRequest>): ListCustomDomainsRequest {
     return ListCustomDomainsRequest.fromPartial(base ?? {});
   },
-  fromPartial(_: DeepPartial<ListCustomDomainsRequest>): ListCustomDomainsRequest {
+  fromPartial(object: DeepPartial<ListCustomDomainsRequest>): ListCustomDomainsRequest {
     const message = createBaseListCustomDomainsRequest();
+    message.org = object.org ?? "";
     return message;
   },
 };

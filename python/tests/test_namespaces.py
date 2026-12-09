@@ -1747,8 +1747,10 @@ def test_domains_list_and_delete():
         ]
     )
     ns = Domains(transport)
-    domains = ns.list()
+    domains = ns.list(org="acme")
     assert domains[0].domain == "app.example.com"
+    assert transport.calls[0][0] == "ListCustomDomains"
+    assert transport.calls[0][1].org == "acme"
     ns.delete("app.example.com")
     assert transport.calls[1][0] == "RemoveCustomDomain"
     assert transport.calls[1][1].domain == "app.example.com"

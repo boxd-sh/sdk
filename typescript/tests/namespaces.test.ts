@@ -2168,9 +2168,10 @@ describe("domains", () => {
       {},
     ]);
     const domains = new Domains(asTransport(t));
-    expect((await domains.list())[0]!.domain).toBe("app.example.com");
+    expect((await domains.list({ org: "acme" }))[0]!.domain).toBe("app.example.com");
     await domains.delete("app.example.com");
     expect(t.calls.map((c) => c.method)).toEqual(["ListCustomDomains", "RemoveCustomDomain"]);
+    expect(t.calls[0]!.req.org).toBe("acme");
     expect(t.calls[1]!.req.domain).toBe("app.example.com");
   });
 });

@@ -1471,7 +1471,8 @@ print(boxd.domains.dns_instructions(
 domain = boxd.domains.create("app.example.com", machine_id)   # starts "pending"
 domain.status           # "pending" | "active"
 domain.last_error       # empty once active
-boxd.domains.list()
+boxd.domains.list()                 # your machines' domains in your default org
+boxd.domains.list(org="acme")       # or a named org
 boxd.domains.delete("app.example.com")
 ```
 

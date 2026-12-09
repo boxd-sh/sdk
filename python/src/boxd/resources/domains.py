@@ -38,10 +38,18 @@ class Domains(Namespace):
         )
         return m.custom_domain(resp.domain)
 
-    def list(self, *, region: str | None = None) -> list[CustomDomain]:
-        """List custom domains bound to machines you own."""
+    def list(
+        self, *, org: str | None = None, region: str | None = None
+    ) -> list[CustomDomain]:
+        """List custom domains bound to machines you own in one org.
+
+        ``org`` is an org name or id; default your default org (an API key
+        fenced to an org: that org), like ``machines.list``.
+        """
         resp = self._transport.call(
-            "ListCustomDomains", api_pb2.ListCustomDomainsRequest(), region=region
+            "ListCustomDomains",
+            api_pb2.ListCustomDomainsRequest(org=org or ""),
+            region=region,
         )
         return [m.custom_domain(d) for d in resp.domains]
 
@@ -68,10 +76,17 @@ class AsyncDomains(Namespace):
         )
         return m.custom_domain(resp.domain)
 
-    async def list(self, *, region: str | None = None) -> list[CustomDomain]:
-        """List custom domains bound to machines you own."""
+    async def list(
+        self, *, org: str | None = None, region: str | None = None
+    ) -> list[CustomDomain]:
+        """List custom domains bound to machines you own in one org.
+
+        ``org``: see :meth:`Domains.list`.
+        """
         resp = await self._transport.call(
-            "ListCustomDomains", api_pb2.ListCustomDomainsRequest(), region=region
+            "ListCustomDomains",
+            api_pb2.ListCustomDomainsRequest(org=org or ""),
+            region=region,
         )
         return [m.custom_domain(d) for d in resp.domains]
 

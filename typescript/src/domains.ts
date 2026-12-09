@@ -46,12 +46,16 @@ export class Domains {
     return toCustomDomain(resp.domain!);
   }
 
-  /** List custom domains bound to machines you own. */
-  async list(opts: RegionOption = {}): Promise<CustomDomain[]> {
+  /**
+   * List custom domains bound to machines you own in one org. `org` is an
+   * org name or id; default your default org (an API key fenced to an org:
+   * that org), like `machines.list`.
+   */
+  async list(params: { org?: string } & RegionOption = {}): Promise<CustomDomain[]> {
     const resp = await this.transport.unary(
       BoxdApiDefinition.methods.listCustomDomains,
-      {},
-      { region: opts.region },
+      { org: params.org ?? "" },
+      { region: params.region },
     );
     return (resp.domains ?? []).map(toCustomDomain);
   }
