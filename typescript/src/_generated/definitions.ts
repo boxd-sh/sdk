@@ -503,8 +503,8 @@ export interface VmConfig {
    * machine opened itself don't keep it awake. `optional`: set (true or
    * false) is this machine's value. Unset means "not requested": a new
    * machine takes its org's default (SetOrgIdleIgnoreOutboundDefault, the
-   * platform's setting when the org has none, off until an operator sets
-   * one), and a fork or restore-from-snapshot keeps the
+   * platform's setting when the org has none; until an operator sets one,
+   * off for Linux and on for Windows), and a fork or restore-from-snapshot keeps the
    * source's value. SetIdleIgnoreOutbound changes it afterwards. Was a plain
    * bool in older versions: a client built against that never sends false on
    * the wire, so it reads as unset here.
@@ -1257,7 +1257,7 @@ export interface GetVmResponse {
   /**
    * The idle clock behind auto-suspend and auto-hibernate ignores
    * connections the machine opened itself; only inbound connections keep it
-   * awake. Default false. See VmConfig.idle_ignore_outbound.
+   * awake. See VmConfig.idle_ignore_outbound for the default.
    */
   idleIgnoreOutbound: boolean;
   /**
