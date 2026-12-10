@@ -1177,6 +1177,18 @@ await boxd.integrations.get("claude");                       // signedIn, accoun
 await boxd.integrations.disconnect("claude");
 ```
 
+With Claude Code's Remote Control on, every private machine of yours in the
+organization shows up in the Claude apps (claude.ai, the desktop app and the
+mobile app), so you can start Claude Code sessions on it from there, and it
+doesn't go to sleep on its own. It's off by default, and signing out turns it
+off. Turn it on with the sign-in
+(`complete("claude", { code, remoteControl: true })`) or at any time:
+
+```ts
+await boxd.integrations.setRemoteControl("claude", true);
+await boxd.integrations.setRemoteControl("claude", false);
+```
+
 `org` picks the organization (a name or id); without it, your default one, or
 the one your API key is for. An organization API key can't sign in: a sign-in
 belongs to a person. The machine-based `machines.agents.startLogin()` and the

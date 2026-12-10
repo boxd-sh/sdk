@@ -1157,6 +1157,11 @@ class AgentLogin(BaseModel):
     """The organization it's kept in: the machine's."""
     updated_at: datetime | None
     """The last sign-in or refresh; None when signed out."""
+    remote_control: bool = False
+    """Claude Code: Remote Control is on, so your private machines in the
+    organization show up in the Claude apps (claude.ai, the desktop app and
+    the mobile app). Off by default; ``integrations.set_remote_control``
+    turns it on and off."""
 
 
 class AgentLoginResult(BaseModel):

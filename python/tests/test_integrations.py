@@ -1,10 +1,12 @@
 """`integrations`: the coding agents' sign-ins, kept per organization. What
-goes on the wire (`org`, never a machine), the Codex wait, and the old
-`machines.agents.*_login` methods, which still work and warn."""
+goes on the wire (`org`, never a machine), the Codex wait, Claude Code's
+Remote Control, and the old `machines.agents.*_login` methods, which still
+work and warn."""
 
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -158,6 +160,74 @@ def test_get_and_disconnect():
     assert t.calls == [
         ("GetAgentLogin", api_pb2.GetAgentLoginRequest(harness="claude", org="acme")),
         ("DeleteAgentLogin", api_pb2.DeleteAgentLoginRequest(harness="codex")),
+    ]
+
+
+def test_complete_can_turn_remote_control_on_with_the_sign_in():
+    i, t = integrations(approved(remote_control=True))
+    done = i.complete("claude", code="abc#state", remote_control=True, org="acme")
+    assert done.login is not None and done.login.remote_control is True
+    assert t.calls == [
+        (
+            "CompleteAgentLogin",
+            api_pb2.CompleteAgentLoginRequest(
+                harness="claude", org="acme", code="abc#state", remote_control=True
+            ),
+        ),
+    ]
+
+
+def test_set_remote_control_turns_it_on_and_off_and_returns_the_sign_in():
+    # A sign-in from a server that doesn't send the field reads as off.
+    i, t = integrations(a_login(remote_control=True), a_login())
+    on = i.set_remote_control("claude", True, org="acme")
+    off = i.set_remote_control("claude", False)
+    assert on == AgentLogin(
+        harness="claude",
+        signed_in=True,
+        account="me@example.com",
+        org_id="org-1",
+        updated_at=datetime.fromtimestamp(T0 / 1000, tz=timezone.utc),
+        remote_control=True,
+    )
+    assert off.remote_control is False
+    assert t.calls == [
+        (
+            "SetAgentLoginRemoteControl",
+            api_pb2.SetAgentLoginRemoteControlRequest(
+                harness="claude", org="acme", remote_control=True
+            ),
+        ),
+        (
+            "SetAgentLoginRemoteControl",
+            api_pb2.SetAgentLoginRemoteControlRequest(harness="claude"),
+        ),
+    ]
+
+
+def test_the_async_twin_turns_remote_control_on_and_off():
+    t = FakeAsyncTransport([approved(remote_control=True), a_login()])
+    i = AsyncIntegrations(t)
+
+    async def go():
+        done = await i.complete("claude", code="abc#state", remote_control=True)
+        off = await i.set_remote_control("claude", False, org="acme")
+        return done, off
+
+    done, off = asyncio.run(go())
+    assert done.login is not None and done.login.remote_control is True
+    assert off.remote_control is False
+    assert t.calls == [
+        (
+            "CompleteAgentLogin",
+            api_pb2.CompleteAgentLoginRequest(
+                harness="claude", code="abc#state", remote_control=True
+            ),
+        ),
+        (
+            "SetAgentLoginRemoteControl",
+            api_pb2.SetAgentLoginRemoteControlRequest(harness="claude", org="acme"),
+        ),
     ]
 
 

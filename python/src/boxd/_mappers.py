@@ -802,6 +802,7 @@ def agent_login(msg) -> AgentLogin:
         account=_text(msg.account),
         org_id=msg.org_id,
         updated_at=_epoch_ms(msg.updated_at_ms),
+        remote_control=msg.remote_control,
     )
 
 

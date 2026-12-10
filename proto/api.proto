@@ -119,6 +119,14 @@ service BoxdApi {
   // Forget a sign-in. It isn't revoked at Anthropic, OpenAI or Google; do that
   // from your account there.
   rpc DeleteAgentLogin(DeleteAgentLoginRequest)    returns (DeleteAgentLoginResponse);
+  // Claude Code only: turn Remote Control on or off for your sign-in in an
+  // organization. While it's on, every private machine of yours there runs
+  // Claude Code's Remote Control and shows up in the Claude apps (claude.ai,
+  // the desktop app and the mobile app), so you can start Claude Code sessions
+  // on it from there. A machine running it doesn't go to sleep on its own: it
+  // keeps running until you stop it or turn Remote Control off. Off by
+  // default; signing out (DeleteAgentLogin) turns it off.
+  rpc SetAgentLoginRemoteControl(SetAgentLoginRemoteControlRequest) returns (AgentLogin);
   rpc CreateNetwork(CreateNetworkRequest)   returns (CreateNetworkResponse);
   rpc ListNetworks(ListNetworksRequest)     returns (ListNetworksResponse);
   // Per-VM custom domains (one domain -> one VM). AddCustomDomain creates a
@@ -2453,6 +2461,9 @@ message CompleteAgentLoginRequest {
   string code    = 3;  // PASTE_CODE: the code the page showed after you approved
   string handle  = 4;  // DEVICE_CODE: StartAgentLogin's `handle`
   string org     = 5;  // as in StartAgentLogin
+  // Claude Code only: also turn Remote Control on (SetAgentLoginRemoteControl).
+  // False leaves it as it is: off for a new sign-in.
+  bool   remote_control = 6;
 }
 
 message CompleteAgentLoginResponse {
@@ -2478,6 +2489,15 @@ message DeleteAgentLoginRequest {
 
 message DeleteAgentLoginResponse {}
 
+// `vm_id`, `harness` and `org` as in StartAgentLogin; `harness` must be
+// Claude Code's. Refused when you aren't signed in there.
+message SetAgentLoginRemoteControlRequest {
+  string vm_id          = 1;
+  string harness        = 2;
+  string org            = 3;
+  bool   remote_control = 4;
+}
+
 // Your sign-in to one agent in one organization.
 message AgentLogin {
   string harness       = 1;
@@ -2485,6 +2505,9 @@ message AgentLogin {
   string account       = 3;  // the account's email, when the provider says
   string org_id        = 4;  // the organization it's kept in
   int64  updated_at_ms = 5;  // the last sign-in or refresh; 0 when signed out
+  // Claude Code: Remote Control is on, so your private machines in this
+  // organization show up in the Claude apps (SetAgentLoginRemoteControl).
+  bool   remote_control = 6;
 }
 
 message AgentEventsRequest {

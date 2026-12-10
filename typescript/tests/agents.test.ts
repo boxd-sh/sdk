@@ -809,7 +809,14 @@ describe("machines.agents logins", () => {
     expect(t.calls).toEqual([
       {
         method: "CompleteAgentLogin",
-        req: { vmId: "box", harness: "claude-code", org: "", code: "abc#state", handle: "" },
+        req: {
+          vmId: "box",
+          harness: "claude-code",
+          org: "",
+          code: "abc#state",
+          handle: "",
+          remoteControl: false,
+        },
         opts: { region: undefined },
       },
     ]);
@@ -821,6 +828,7 @@ describe("machines.agents logins", () => {
         account: "ada@example.com",
         orgId: "org-1",
         updatedAt: new Date(1_700_000_000_000),
+        remoteControl: false,
       },
     });
   });
@@ -828,7 +836,14 @@ describe("machines.agents logins", () => {
   it("completeLogin sends the handle; pending has no login", async () => {
     const t = new FakeTransport([{ pending: true }]);
     const result = await agents(t).completeLogin("box", "codex", { handle: "h-1", region: "lon" });
-    expect(t.calls[0]!.req).toEqual({ vmId: "box", harness: "codex", org: "", code: "", handle: "h-1" });
+    expect(t.calls[0]!.req).toEqual({
+      vmId: "box",
+      harness: "codex",
+      org: "",
+      code: "",
+      handle: "h-1",
+      remoteControl: false,
+    });
     expect(t.calls[0]!.opts).toEqual({ region: "lon" });
     expect(result).toEqual({ pending: true });
     expect("login" in result).toBe(false);
@@ -845,10 +860,16 @@ describe("machines.agents logins", () => {
       signedIn: true,
       orgId: "org-1",
       updatedAt: new Date(1_700_000_000_000),
+      remoteControl: false,
     });
     expect("account" in signedIn).toBe(false);
     const signedOut = await agents(t).getLogin("box", "codex", { region: "nyc" });
-    expect(signedOut).toEqual({ harness: "codex", signedIn: false, orgId: "org-1" });
+    expect(signedOut).toEqual({
+      harness: "codex",
+      signedIn: false,
+      orgId: "org-1",
+      remoteControl: false,
+    });
     expect("updatedAt" in signedOut).toBe(false);
     expect(t.calls.map((c) => [c.method, c.req, c.opts])).toEqual([
       ["GetAgentLogin", { vmId: "box", harness: "codex", org: "" }, { region: undefined }],
@@ -877,11 +898,12 @@ describe("machines.agents logins", () => {
       account: "ada@example.com",
       orgId: "org-1",
       updatedAt: new Date(1_700_000_000_000),
+      remoteControl: false,
     });
     expect(t.calls.map((c) => [c.method, c.req, c.opts])).toEqual(
       Array.from({ length: 3 }, () => [
         "CompleteAgentLogin",
-        { vmId: "box", harness: "codex", org: "", code: "", handle: "h-1" },
+        { vmId: "box", harness: "codex", org: "", code: "", handle: "h-1", remoteControl: false },
         { region: "nyc" },
       ]),
     );
@@ -1669,16 +1691,81 @@ describe("integrations", () => {
     expect(start).toMatchObject({ method: "device_code", userCode: "ABCD-1234", handle: "h-1" });
     const done = await i.complete("claude", { code: "abc#state" });
     expect(done.login?.harness).toBe("claude");
-    expect(await i.get("codex")).toEqual({ harness: "codex", signedIn: true, orgId: "org-1" });
+    expect(await i.get("codex")).toEqual({
+      harness: "codex",
+      signedIn: true,
+      orgId: "org-1",
+      remoteControl: false,
+    });
     await i.disconnect("claude", { org: "acme" });
     expect(t.calls.map((c) => [c.method, c.req])).toEqual([
       ["StartAgentLogin", { vmId: "", harness: "codex", org: "acme" }],
       [
         "CompleteAgentLogin",
-        { vmId: "", harness: "claude", org: "", code: "abc#state", handle: "" },
+        {
+          vmId: "",
+          harness: "claude",
+          org: "",
+          code: "abc#state",
+          handle: "",
+          remoteControl: false,
+        },
       ],
       ["GetAgentLogin", { vmId: "", harness: "codex", org: "" }],
       ["DeleteAgentLogin", { vmId: "", harness: "claude", org: "acme" }],
+    ]);
+  });
+
+  it("complete can turn Remote Control on with the sign-in", async () => {
+    const t = new FakeTransport([
+      { pending: false, login: aLogin({ harness: "claude", remoteControl: true }) },
+    ]);
+    const done = await integrations(t).complete("claude", {
+      code: "abc#state",
+      remoteControl: true,
+      org: "acme",
+    });
+    expect(done.login?.remoteControl).toBe(true);
+    expect(t.calls.map((c) => [c.method, c.req])).toEqual([
+      [
+        "CompleteAgentLogin",
+        {
+          vmId: "",
+          harness: "claude",
+          org: "acme",
+          code: "abc#state",
+          handle: "",
+          remoteControl: true,
+        },
+      ],
+    ]);
+  });
+
+  it("setRemoteControl turns it on and off, names the org, and maps the sign-in", async () => {
+    const t = new FakeTransport([
+      aLogin({ harness: "claude", remoteControl: true }),
+      // From a server that doesn't send the field: off.
+      aLogin({ harness: "claude" }),
+    ]);
+    const i = integrations(t);
+    expect(await i.setRemoteControl("claude", true, { org: "acme" })).toEqual({
+      harness: "claude",
+      signedIn: true,
+      account: "ada@example.com",
+      orgId: "org-1",
+      updatedAt: new Date(1_700_000_000_000),
+      remoteControl: true,
+    });
+    expect((await i.setRemoteControl("claude", false)).remoteControl).toBe(false);
+    expect(t.calls.map((c) => [c.method, c.req])).toEqual([
+      [
+        "SetAgentLoginRemoteControl",
+        { vmId: "", harness: "claude", org: "acme", remoteControl: true },
+      ],
+      [
+        "SetAgentLoginRemoteControl",
+        { vmId: "", harness: "claude", org: "", remoteControl: false },
+      ],
     ]);
   });
 
@@ -1693,6 +1780,7 @@ describe("integrations", () => {
         org: "acme",
         code: "",
         handle: "h-1",
+        remoteControl: false,
       })),
     );
   });

@@ -214,6 +214,11 @@ class BoxdApiStub(object):
                 request_serializer=api__pb2.DeleteAgentLoginRequest.SerializeToString,
                 response_deserializer=api__pb2.DeleteAgentLoginResponse.FromString,
                 _registered_method=True)
+        self.SetAgentLoginRemoteControl = channel.unary_unary(
+                '/boxd.api.v1.BoxdApi/SetAgentLoginRemoteControl',
+                request_serializer=api__pb2.SetAgentLoginRemoteControlRequest.SerializeToString,
+                response_deserializer=api__pb2.AgentLogin.FromString,
+                _registered_method=True)
         self.CreateNetwork = channel.unary_unary(
                 '/boxd.api.v1.BoxdApi/CreateNetwork',
                 request_serializer=api__pb2.CreateNetworkRequest.SerializeToString,
@@ -1141,6 +1146,19 @@ class BoxdApiServicer(object):
     def DeleteAgentLogin(self, request, context):
         """Forget a sign-in. It isn't revoked at Anthropic, OpenAI or Google; do that
         from your account there.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetAgentLoginRemoteControl(self, request, context):
+        """Claude Code only: turn Remote Control on or off for your sign-in in an
+        organization. While it's on, every private machine of yours there runs
+        Claude Code's Remote Control and shows up in the Claude apps (claude.ai,
+        the desktop app and the mobile app), so you can start Claude Code sessions
+        on it from there. A machine running it doesn't go to sleep on its own: it
+        keeps running until you stop it or turn Remote Control off. Off by
+        default; signing out (DeleteAgentLogin) turns it off.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2334,6 +2352,11 @@ def add_BoxdApiServicer_to_server(servicer, server):
                     servicer.DeleteAgentLogin,
                     request_deserializer=api__pb2.DeleteAgentLoginRequest.FromString,
                     response_serializer=api__pb2.DeleteAgentLoginResponse.SerializeToString,
+            ),
+            'SetAgentLoginRemoteControl': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetAgentLoginRemoteControl,
+                    request_deserializer=api__pb2.SetAgentLoginRemoteControlRequest.FromString,
+                    response_serializer=api__pb2.AgentLogin.SerializeToString,
             ),
             'CreateNetwork': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateNetwork,
@@ -3938,6 +3961,33 @@ class BoxdApi(object):
             '/boxd.api.v1.BoxdApi/DeleteAgentLogin',
             api__pb2.DeleteAgentLoginRequest.SerializeToString,
             api__pb2.DeleteAgentLoginResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetAgentLoginRemoteControl(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/boxd.api.v1.BoxdApi/SetAgentLoginRemoteControl',
+            api__pb2.SetAgentLoginRemoteControlRequest.SerializeToString,
+            api__pb2.AgentLogin.FromString,
             options,
             channel_credentials,
             insecure,

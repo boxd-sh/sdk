@@ -18,6 +18,14 @@ the console and ``boxd manage integrations connect`` on the command line::
     print(f"Open {start.url}, approve, and paste the code it shows you")
     login = boxd.integrations.complete("antigravity", code=input("Code: "))
 
+With Claude Code's Remote Control on, every private machine of yours in the
+organization shows up in the Claude apps (claude.ai, the desktop app and the
+mobile app). It's off by default: turn it on with the sign-in
+(``complete("claude", code=..., remote_control=True)``) or at any time::
+
+    boxd.integrations.set_remote_control("claude", True)
+    boxd.integrations.set_remote_control("claude", False)
+
 `org` (a name or id) picks the organization. Without it: your default
 organization, or the one your API key is for. A sign-in belongs to a person,
 so an organization API key can't make or read one. A shared or isolated
@@ -41,10 +49,19 @@ def _start(name: str, org: str | None) -> api_pb2.StartAgentLoginRequest:
 
 
 def _complete(
-    name: str, org: str | None, *, code: str | None, handle: str | None
+    name: str,
+    org: str | None,
+    *,
+    code: str | None,
+    handle: str | None,
+    remote_control: bool,
 ) -> api_pb2.CompleteAgentLoginRequest:
     return api_pb2.CompleteAgentLoginRequest(
-        harness=name, org=org or "", code=code or "", handle=handle or ""
+        harness=name,
+        org=org or "",
+        code=code or "",
+        handle=handle or "",
+        remote_control=remote_control,
     )
 
 
@@ -78,15 +95,21 @@ class Integrations(Namespace):
         *,
         code: str | None = None,
         handle: str | None = None,
+        remote_control: bool = False,
         org: str | None = None,
     ) -> AgentLoginResult:
         """Finish a sign-in :meth:`connect` began, in one call. Claude Code /
         Antigravity: `code` is the code the page showed you after you approved,
         and you're signed in. Codex: `handle` is the start's, and the result is
-        ``pending`` until you've approved; :meth:`wait` asks again for you."""
+        ``pending`` until you've approved; :meth:`wait` asks again for you.
+
+        `remote_control` (Claude Code only) also turns Remote Control on with
+        the sign-in, as :meth:`set_remote_control` does. False leaves it as it
+        is: off for a new sign-in."""
         return m.agent_login_result(
             self._transport.call(
-                "CompleteAgentLogin", _complete(name, org, code=code, handle=handle)
+                "CompleteAgentLogin",
+                _complete(name, org, code=code, handle=handle, remote_control=remote_control),
             )
         )
 
@@ -123,10 +146,33 @@ class Integrations(Namespace):
             )
         )
 
+    def set_remote_control(
+        self, name: str, enabled: bool, *, org: str | None = None
+    ) -> AgentLogin:
+        """Claude Code only: turn Remote Control on or off for your sign-in
+        (`name` is ``"claude"``), and return the sign-in.
+
+        While it's on, every private machine of yours in the organization
+        shows up in the Claude apps (claude.ai, the desktop app and the mobile
+        app), so you can start Claude Code sessions on it from there. Such a
+        machine doesn't go to sleep on its own: it keeps running until you
+        stop it or turn Remote Control off. It's off by default, and signing
+        out (:meth:`disconnect`) turns it off. Refused when you aren't signed
+        in to Claude Code in the organization."""
+        return m.agent_login(
+            self._transport.call(
+                "SetAgentLoginRemoteControl",
+                api_pb2.SetAgentLoginRemoteControlRequest(
+                    harness=name, org=org or "", remote_control=enabled
+                ),
+            )
+        )
+
     def disconnect(self, name: str, *, org: str | None = None) -> None:
         """Forget your sign-in to `name`: your private machines in the
-        organization stop getting it. It isn't revoked at Anthropic, OpenAI, or
-        Google; do that from your account there."""
+        organization stop getting it. Signing out of Claude Code also turns
+        Remote Control off. It isn't revoked at Anthropic, OpenAI, or Google;
+        do that from your account there."""
         self._transport.call(
             "DeleteAgentLogin", api_pb2.DeleteAgentLoginRequest(harness=name, org=org or "")
         )
@@ -147,12 +193,14 @@ class AsyncIntegrations(Namespace):
         *,
         code: str | None = None,
         handle: str | None = None,
+        remote_control: bool = False,
         org: str | None = None,
     ) -> AgentLoginResult:
         """Finish a sign-in, in one call. See :meth:`Integrations.complete`."""
         return m.agent_login_result(
             await self._transport.call(
-                "CompleteAgentLogin", _complete(name, org, code=code, handle=handle)
+                "CompleteAgentLogin",
+                _complete(name, org, code=code, handle=handle, remote_control=remote_control),
             )
         )
 
@@ -178,6 +226,20 @@ class AsyncIntegrations(Namespace):
         return m.agent_login(
             await self._transport.call(
                 "GetAgentLogin", api_pb2.GetAgentLoginRequest(harness=name, org=org or "")
+            )
+        )
+
+    async def set_remote_control(
+        self, name: str, enabled: bool, *, org: str | None = None
+    ) -> AgentLogin:
+        """Claude Code only: turn Remote Control on or off. See
+        :meth:`Integrations.set_remote_control`."""
+        return m.agent_login(
+            await self._transport.call(
+                "SetAgentLoginRemoteControl",
+                api_pb2.SetAgentLoginRemoteControlRequest(
+                    harness=name, org=org or "", remote_control=enabled
+                ),
             )
         )
 

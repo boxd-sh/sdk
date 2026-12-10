@@ -3002,6 +3002,11 @@ export interface CompleteAgentLoginRequest {
   handle: string;
   /** as in StartAgentLogin */
   org: string;
+  /**
+   * Claude Code only: also turn Remote Control on (SetAgentLoginRemoteControl).
+   * False leaves it as it is: off for a new sign-in.
+   */
+  remoteControl: boolean;
 }
 
 export interface CompleteAgentLoginResponse {
@@ -3031,6 +3036,17 @@ export interface DeleteAgentLoginRequest {
 export interface DeleteAgentLoginResponse {
 }
 
+/**
+ * `vm_id`, `harness` and `org` as in StartAgentLogin; `harness` must be
+ * Claude Code's. Refused when you aren't signed in there.
+ */
+export interface SetAgentLoginRemoteControlRequest {
+  vmId: string;
+  harness: string;
+  org: string;
+  remoteControl: boolean;
+}
+
 /** Your sign-in to one agent in one organization. */
 export interface AgentLogin {
   harness: string;
@@ -3041,6 +3057,11 @@ export interface AgentLogin {
   orgId: string;
   /** the last sign-in or refresh; 0 when signed out */
   updatedAtMs: number;
+  /**
+   * Claude Code: Remote Control is on, so your private machines in this
+   * organization show up in the Claude apps (SetAgentLoginRemoteControl).
+   */
+  remoteControl: boolean;
 }
 
 export interface AgentEventsRequest {
@@ -24905,7 +24926,7 @@ export const StartAgentLoginResponse: MessageFns<StartAgentLoginResponse> = {
 };
 
 function createBaseCompleteAgentLoginRequest(): CompleteAgentLoginRequest {
-  return { vmId: "", harness: "", code: "", handle: "", org: "" };
+  return { vmId: "", harness: "", code: "", handle: "", org: "", remoteControl: false };
 }
 
 export const CompleteAgentLoginRequest: MessageFns<CompleteAgentLoginRequest> = {
@@ -24924,6 +24945,9 @@ export const CompleteAgentLoginRequest: MessageFns<CompleteAgentLoginRequest> = 
     }
     if (message.org !== "") {
       writer.uint32(42).string(message.org);
+    }
+    if (message.remoteControl !== false) {
+      writer.uint32(48).bool(message.remoteControl);
     }
     return writer;
   },
@@ -24975,6 +24999,14 @@ export const CompleteAgentLoginRequest: MessageFns<CompleteAgentLoginRequest> = 
           message.org = reader.string();
           continue;
         }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.remoteControl = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -24995,6 +25027,11 @@ export const CompleteAgentLoginRequest: MessageFns<CompleteAgentLoginRequest> = 
       code: isSet(object.code) ? globalThis.String(object.code) : "",
       handle: isSet(object.handle) ? globalThis.String(object.handle) : "",
       org: isSet(object.org) ? globalThis.String(object.org) : "",
+      remoteControl: isSet(object.remoteControl)
+        ? globalThis.Boolean(object.remoteControl)
+        : isSet(object.remote_control)
+        ? globalThis.Boolean(object.remote_control)
+        : false,
     };
   },
 
@@ -25015,6 +25052,9 @@ export const CompleteAgentLoginRequest: MessageFns<CompleteAgentLoginRequest> = 
     if (message.org !== "") {
       obj.org = message.org;
     }
+    if (message.remoteControl !== false) {
+      obj.remoteControl = message.remoteControl;
+    }
     return obj;
   },
 
@@ -25028,6 +25068,7 @@ export const CompleteAgentLoginRequest: MessageFns<CompleteAgentLoginRequest> = 
     message.code = object.code ?? "";
     message.handle = object.handle ?? "";
     message.org = object.org ?? "";
+    message.remoteControl = object.remoteControl ?? false;
     return message;
   },
 };
@@ -25345,8 +25386,124 @@ export const DeleteAgentLoginResponse: MessageFns<DeleteAgentLoginResponse> = {
   },
 };
 
+function createBaseSetAgentLoginRemoteControlRequest(): SetAgentLoginRemoteControlRequest {
+  return { vmId: "", harness: "", org: "", remoteControl: false };
+}
+
+export const SetAgentLoginRemoteControlRequest: MessageFns<SetAgentLoginRemoteControlRequest> = {
+  encode(message: SetAgentLoginRemoteControlRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.vmId !== "") {
+      writer.uint32(10).string(message.vmId);
+    }
+    if (message.harness !== "") {
+      writer.uint32(18).string(message.harness);
+    }
+    if (message.org !== "") {
+      writer.uint32(26).string(message.org);
+    }
+    if (message.remoteControl !== false) {
+      writer.uint32(32).bool(message.remoteControl);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAgentLoginRemoteControlRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetAgentLoginRemoteControlRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.vmId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.harness = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.org = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.remoteControl = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetAgentLoginRemoteControlRequest {
+    return {
+      vmId: isSet(object.vmId)
+        ? globalThis.String(object.vmId)
+        : isSet(object.vm_id)
+        ? globalThis.String(object.vm_id)
+        : "",
+      harness: isSet(object.harness) ? globalThis.String(object.harness) : "",
+      org: isSet(object.org) ? globalThis.String(object.org) : "",
+      remoteControl: isSet(object.remoteControl)
+        ? globalThis.Boolean(object.remoteControl)
+        : isSet(object.remote_control)
+        ? globalThis.Boolean(object.remote_control)
+        : false,
+    };
+  },
+
+  toJSON(message: SetAgentLoginRemoteControlRequest): unknown {
+    const obj: any = {};
+    if (message.vmId !== "") {
+      obj.vmId = message.vmId;
+    }
+    if (message.harness !== "") {
+      obj.harness = message.harness;
+    }
+    if (message.org !== "") {
+      obj.org = message.org;
+    }
+    if (message.remoteControl !== false) {
+      obj.remoteControl = message.remoteControl;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<SetAgentLoginRemoteControlRequest>): SetAgentLoginRemoteControlRequest {
+    return SetAgentLoginRemoteControlRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<SetAgentLoginRemoteControlRequest>): SetAgentLoginRemoteControlRequest {
+    const message = createBaseSetAgentLoginRemoteControlRequest();
+    message.vmId = object.vmId ?? "";
+    message.harness = object.harness ?? "";
+    message.org = object.org ?? "";
+    message.remoteControl = object.remoteControl ?? false;
+    return message;
+  },
+};
+
 function createBaseAgentLogin(): AgentLogin {
-  return { harness: "", signedIn: false, account: "", orgId: "", updatedAtMs: 0 };
+  return { harness: "", signedIn: false, account: "", orgId: "", updatedAtMs: 0, remoteControl: false };
 }
 
 export const AgentLogin: MessageFns<AgentLogin> = {
@@ -25365,6 +25522,9 @@ export const AgentLogin: MessageFns<AgentLogin> = {
     }
     if (message.updatedAtMs !== 0) {
       writer.uint32(40).int64(message.updatedAtMs);
+    }
+    if (message.remoteControl !== false) {
+      writer.uint32(48).bool(message.remoteControl);
     }
     return writer;
   },
@@ -25416,6 +25576,14 @@ export const AgentLogin: MessageFns<AgentLogin> = {
           message.updatedAtMs = longToNumber(reader.int64());
           continue;
         }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.remoteControl = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -25444,6 +25612,11 @@ export const AgentLogin: MessageFns<AgentLogin> = {
         : isSet(object.updated_at_ms)
         ? globalThis.Number(object.updated_at_ms)
         : 0,
+      remoteControl: isSet(object.remoteControl)
+        ? globalThis.Boolean(object.remoteControl)
+        : isSet(object.remote_control)
+        ? globalThis.Boolean(object.remote_control)
+        : false,
     };
   },
 
@@ -25464,6 +25637,9 @@ export const AgentLogin: MessageFns<AgentLogin> = {
     if (message.updatedAtMs !== 0) {
       obj.updatedAtMs = Math.round(message.updatedAtMs);
     }
+    if (message.remoteControl !== false) {
+      obj.remoteControl = message.remoteControl;
+    }
     return obj;
   },
 
@@ -25477,6 +25653,7 @@ export const AgentLogin: MessageFns<AgentLogin> = {
     message.account = object.account ?? "";
     message.orgId = object.orgId ?? "";
     message.updatedAtMs = object.updatedAtMs ?? 0;
+    message.remoteControl = object.remoteControl ?? false;
     return message;
   },
 };
@@ -43402,6 +43579,23 @@ export const BoxdApiDefinition = {
       requestType: DeleteAgentLoginRequest as typeof DeleteAgentLoginRequest,
       requestStream: false,
       responseType: DeleteAgentLoginResponse as typeof DeleteAgentLoginResponse,
+      responseStream: false,
+      options: {},
+    },
+    /**
+     * Claude Code only: turn Remote Control on or off for your sign-in in an
+     * organization. While it's on, every private machine of yours there runs
+     * Claude Code's Remote Control and shows up in the Claude apps (claude.ai,
+     * the desktop app and the mobile app), so you can start Claude Code sessions
+     * on it from there. A machine running it doesn't go to sleep on its own: it
+     * keeps running until you stop it or turn Remote Control off. Off by
+     * default; signing out (DeleteAgentLogin) turns it off.
+     */
+    setAgentLoginRemoteControl: {
+      name: "SetAgentLoginRemoteControl",
+      requestType: SetAgentLoginRemoteControlRequest as typeof SetAgentLoginRemoteControlRequest,
+      requestStream: false,
+      responseType: AgentLogin as typeof AgentLogin,
       responseStream: false,
       options: {},
     },

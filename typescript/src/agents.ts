@@ -462,6 +462,11 @@ export interface AgentLogin {
   orgId: string;
   /** The last sign-in or refresh; absent when signed out. */
   updatedAt?: Date;
+  /** Claude Code: Remote Control is on, so your private machines in the
+   *  organization show up in the Claude apps (claude.ai, the desktop app and
+   *  the mobile app). Off by default; `integrations.setRemoteControl()`
+   *  turns it on and off. */
+  remoteControl: boolean;
 }
 
 /** What `completeLogin()` got. */
@@ -779,7 +784,12 @@ export function toAgentLoginStart(r: PbStartAgentLoginResponse): AgentLoginStart
 }
 
 export function toAgentLogin(l: PbAgentLogin): AgentLogin {
-  const login: AgentLogin = { harness: l.harness, signedIn: l.signedIn, orgId: l.orgId };
+  const login: AgentLogin = {
+    harness: l.harness,
+    signedIn: l.signedIn,
+    orgId: l.orgId,
+    remoteControl: l.remoteControl ?? false,
+  };
   if (l.account) login.account = l.account;
   if (l.updatedAtMs) login.updatedAt = new Date(l.updatedAtMs);
   return login;
@@ -1478,6 +1488,7 @@ export class MachineAgents {
         org: "",
         code: params.code ?? "",
         handle: params.handle ?? "",
+        remoteControl: false,
       },
       { region: params.region },
     );

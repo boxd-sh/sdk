@@ -22,6 +22,16 @@
  * await boxd.integrations.complete("antigravity", { code });
  * ```
  *
+ * With Claude Code's Remote Control on, every private machine of yours in the
+ * organization shows up in the Claude apps (claude.ai, the desktop app and the
+ * mobile app). It's off by default: turn it on with the sign-in
+ * (`complete("claude", { code, remoteControl: true })`) or at any time:
+ *
+ * ```ts
+ * await boxd.integrations.setRemoteControl("claude", true);
+ * await boxd.integrations.setRemoteControl("claude", false);
+ * ```
+ *
  * `org` (a name or id) picks the organization. Without it: your default
  * organization, or the one your API key is for. A sign-in belongs to a
  * person, so an organization API key can't make or read one. A shared or
@@ -80,6 +90,10 @@ export class Integrations {
       code?: string;
       /** `device_code`: the start's `handle`. */
       handle?: string;
+      /** Claude Code only: also turn Remote Control on with the sign-in, as
+       *  `setRemoteControl()` does. Default `false`, which leaves it as it is:
+       *  off for a new sign-in. */
+      remoteControl?: boolean;
     } & IntegrationOrgOption,
   ): Promise<AgentLoginResult> {
     const resp = await this.transport.unary(BoxdApiDefinition.methods.completeAgentLogin, {
@@ -88,6 +102,7 @@ export class Integrations {
       org: params.org ?? "",
       code: params.code ?? "",
       handle: params.handle ?? "",
+      remoteControl: params.remoteControl ?? false,
     });
     return toAgentLoginResult(resp);
   }
@@ -127,9 +142,36 @@ export class Integrations {
     return toAgentLogin(resp);
   }
 
+  /**
+   * Claude Code only: turn Remote Control on or off for your sign-in (`name`
+   * is `"claude"`), and resolve to the sign-in.
+   *
+   * While it's on, every private machine of yours in the organization shows
+   * up in the Claude apps (claude.ai, the desktop app and the mobile app), so
+   * you can start Claude Code sessions on it from there. Such a machine
+   * doesn't go to sleep on its own: it keeps running until you stop it or
+   * turn Remote Control off. It's off by default, and signing out
+   * (`disconnect()`) turns it off. Refused when you aren't signed in to
+   * Claude Code in the organization.
+   */
+  async setRemoteControl(
+    name: string,
+    enabled: boolean,
+    opts: IntegrationOrgOption = {},
+  ): Promise<AgentLogin> {
+    const resp = await this.transport.unary(BoxdApiDefinition.methods.setAgentLoginRemoteControl, {
+      vmId: "",
+      harness: name,
+      org: opts.org ?? "",
+      remoteControl: enabled,
+    });
+    return toAgentLogin(resp);
+  }
+
   /** Forget your sign-in to `name`: your private machines in the
-   *  organization stop getting it. It isn't revoked at Anthropic, OpenAI or
-   *  Google; do that from your account there. */
+   *  organization stop getting it. Signing out of Claude Code also turns
+   *  Remote Control off. It isn't revoked at Anthropic, OpenAI or Google; do
+   *  that from your account there. */
   async disconnect(name: string, opts: IntegrationOrgOption = {}): Promise<void> {
     await this.transport.unary(BoxdApiDefinition.methods.deleteAgentLogin, {
       vmId: "",
