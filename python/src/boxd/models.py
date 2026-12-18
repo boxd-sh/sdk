@@ -8,6 +8,7 @@ they are built from live in `_mappers.py`.
 from __future__ import annotations
 
 import base64 as _base64
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Generic, Literal, TypeVar, Union
 
@@ -1882,7 +1883,7 @@ class ElsewhereItem(BaseModel):
 _T = TypeVar("_T")
 
 
-class RegionalList(list, Generic[_T]):
+class RegionalList(list[_T], Generic[_T]):
     """A plain ``list`` of what a ``list()`` call found, plus where else there
     is more.
 
@@ -1897,7 +1898,7 @@ class RegionalList(list, Generic[_T]):
 
     def __init__(
         self,
-        items=(),
+        items: Iterable[_T] = (),
         *,
         elsewhere: list[RegionCount] | None = None,
         unavailable: list[str] | None = None,

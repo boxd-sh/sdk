@@ -7,6 +7,8 @@ would be sent where without a cluster.
 
 from __future__ import annotations
 
+from typing import get_args, get_origin
+
 import grpc
 import pytest
 
@@ -409,6 +411,14 @@ def test_a_plain_list_asks_for_the_counts_elsewhere():
     assert isinstance(machines, RegionalList) and isinstance(machines, list)
     assert machines.elsewhere == [RegionCount(region="nyc", count=2)]
     assert machines[0].region == "fra"
+
+
+def test_a_regional_list_tells_type_checkers_its_item_type():
+    # A bare `list` base is `list[Unknown]` to a type checker, so iterating or
+    # indexing a RegionalList[Machine] gave Unknown instead of Machine.
+    list_base = RegionalList.__orig_bases__[0]
+    assert get_origin(list_base) is list
+    assert get_args(list_base) == RegionalList.__parameters__
 
 
 def test_snapshots_and_disks_lists_carry_elsewhere_and_all():
